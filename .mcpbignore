@@ -1,6 +1,7 @@
 # Dev source (dist/ is what runs, not src/)
 src/
 tests/
+launcher/
 
 # Config/tooling files
 .claude/

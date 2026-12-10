@@ -5,12 +5,16 @@ import { StringDecoder } from "string_decoder"
 import * as fs from "fs"
 import { execAdb, execAdbShell, resolveSerial, getScreenSize } from "./adb.js"
 import { findFfmpeg } from "./ffmpeg.js"
+import { launcherEnabled, pushLauncher } from "./launcher.js"
 import { createSpsScanner, FrameSize } from "./h264.js"
 import {
   ADB_PATH,
   SCRCPY_SERVER_PORT,
   SCRCPY_SERVER_PATH_LOCAL,
   SCRCPY_SERVER_VERSION,
+  SCRCPY_LAUNCHER_PATH_LOCAL,
+  SCRCPY_LAUNCHER_CLASS,
+  SCRCPY_LAUNCHER_ARGS_ENV,
   CONTROL_MSG_TYPE_INJECT_KEYCODE,
   CONTROL_MSG_TYPE_INJECT_TEXT,
   CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT,
@@ -1029,11 +1033,56 @@ export async function removePortForwarding(serial: string, port: number): Promis
 // 4-byte flags field, see V4_DEVICE_META_SIZE). All other send_* options kept
 // their names and defaults, and the server ignores unknown options with a
 // warning, so the arg lists differ only in that one flag. Exported for tests.
+//
+// "direct" puts the options on the app_process command line, as scrcpy's own
+// client does. "launcher" passes them in an environment variable instead and
+// starts ScrcpyMcpLauncher, so the command line stays short (see launcher.ts).
 export function buildServerArgs(
   serial: string,
   scid: number,
   version: string,
-  options: ScrcpySessionOptions = {}
+  options: ScrcpySessionOptions = {},
+  launch: ServerLaunch = "direct"
+): string[] {
+  const serverOptions = buildServerOptions(scid, version, options)
+
+  if (launch === "direct") {
+    return [
+      "-s", serial, "shell",
+      `CLASSPATH=${SCRCPY_SERVER_PATH_LOCAL}`,
+      "app_process",
+      "/",
+      "com.genymobile.scrcpy.Server",
+      ...serverOptions,
+    ]
+  }
+
+  // The device shell splits the variable back into words, so an option with
+  // whitespace or a quote would change meaning. None of ours can, but fail
+  // loudly rather than start a server with mangled options.
+  const unsafe = serverOptions.find((option) => /[\s'"\\]/.test(option))
+  if (unsafe !== undefined) {
+    throw new Error(`Server option cannot be passed through the launcher: ${unsafe}`)
+  }
+
+  return [
+    "-s", serial, "shell",
+    `${SCRCPY_LAUNCHER_ARGS_ENV}='${serverOptions.join(" ")}'`,
+    // The server jar must come first: the server takes the first entry as its
+    // own path, to delete it on exit.
+    `CLASSPATH=${SCRCPY_SERVER_PATH_LOCAL}:${SCRCPY_LAUNCHER_PATH_LOCAL}`,
+    "app_process",
+    "/",
+    SCRCPY_LAUNCHER_CLASS,
+  ]
+}
+
+export type ServerLaunch = "direct" | "launcher"
+
+function buildServerOptions(
+  scid: number,
+  version: string,
+  options: ScrcpySessionOptions
 ): string[] {
   const {
     maxSize = 1024,
@@ -1051,11 +1100,6 @@ export function buildServerArgs(
     : "send_codec_meta=true"
 
   const args = [
-    "-s", serial, "shell",
-    `CLASSPATH=${SCRCPY_SERVER_PATH_LOCAL}`,
-    "app_process",
-    "/",
-    "com.genymobile.scrcpy.Server",
     version,
     `scid=${scid.toString(16).padStart(8, "0")}`,
     `log_level=verbose`,
@@ -1151,16 +1195,15 @@ export interface ScrcpyServerProcess {
 export function formatConnectFailure(
   port: number,
   timeoutMs: number,
-  server: Pick<ScrcpyServerProcess, "stderr" | "exit">
+  server: Pick<ScrcpyServerProcess, "stderr" | "exit">,
+  launch?: ServerLaunch
 ): string {
   const lines: string[] = []
 
   if (server.exit) {
-    const how = server.exit.signal
-      ? `signal ${server.exit.signal}`
-      : `exit code ${server.exit.code}`
     lines.push(
-      `The scrcpy server exited (${how}) before accepting a connection on port ${port}.`
+      `The scrcpy server exited (${describeExit(server.exit)}) before accepting a ` +
+        `connection on port ${port}.`
     )
   } else {
     lines.push(
@@ -1168,22 +1211,81 @@ export function formatConnectFailure(
     )
   }
 
-  const serverStderr = server.stderr.trim()
+  lines.push(...serverDiagnostics(server.stderr, launch))
+  return lines.join("\n")
+}
+
+/**
+ * Build the error for a server that accepted the session's sockets and then
+ * died before sending a video frame. Without it the session would be handed
+ * back as started and the agent would only find out from the next tool call.
+ */
+export function formatServerExitAfterConnect(
+  server: Pick<ScrcpyServerProcess, "stderr"> & { exit: ServerExit },
+  launch?: ServerLaunch
+): string {
+  return [
+    `The scrcpy server exited (${describeExit(server.exit)}) right after the ` +
+      `session connected, before sending a video frame.`,
+    ...serverDiagnostics(server.stderr, launch),
+  ].join("\n")
+}
+
+function describeExit(exit: ServerExit): string {
+  return exit.signal ? `signal ${exit.signal}` : `exit code ${exit.code}`
+}
+
+function serverDiagnostics(stderr: string, launch?: ServerLaunch): string[] {
+  const lines: string[] = []
+  const serverStderr = stderr.trim()
   if (serverStderr) {
     lines.push(`Server stderr:\n${serverStderr}`)
   }
+  // The abort the launcher exists to avoid.
+  if (/stack corruption detected/.test(serverStderr)) {
+    lines.push(samsungAbortHint(launch))
+  }
+  return lines
+}
 
-  return lines.join("\n")
+function samsungAbortHint(launch?: ServerLaunch): string {
+  const bug =
+    "This matches a Samsung firmware bug that aborts the server when its command " +
+    "line is long (Genymobile/scrcpy#7169)."
+  if (launch === "direct") {
+    return `${bug} scrcpy-mcp avoids it by starting the server through its launcher, ` +
+      "but this server was started directly: SCRCPY_MCP_LAUNCHER is set to 0, or the " +
+      "launcher could not be pushed or did not start (the MCP server's log says which)."
+  }
+  if (launch === "launcher") {
+    return `${bug} This server was started through scrcpy-mcp's launcher, which keeps ` +
+      "the command line short, so the firmware may be failing on something else."
+  }
+  return `${bug} scrcpy-mcp avoids it by starting the server through its launcher.`
+}
+
+/**
+ * Whether a server started through the launcher died without the scrcpy server
+ * ever running: the launcher jar missing or unloadable, say. The server reports
+ * its own failures (a version mismatch, an encoder error) on stderr with a
+ * "[server]" prefix, and those would fail just the same without the launcher.
+ * A server that is still running when the connection times out did start.
+ */
+export function launcherFailedToStart(
+  server: Pick<ScrcpyServerProcess, "stderr" | "exit">
+): boolean {
+  return server.exit !== null && !/\[server\]/.test(server.stderr)
 }
 
 export function startScrcpyServer(
   serial: string,
   scid: number,
-  options: ScrcpySessionOptions = {}
+  options: ScrcpySessionOptions = {},
+  launch: ServerLaunch = "direct"
 ): Promise<ScrcpyServerProcess> {
   const version = detectScrcpyVersion()
-  console.error(`[scrcpy] Using scrcpy server version: ${version}`)
-  const serverArgs = buildServerArgs(serial, scid, version, options)
+  console.error(`[scrcpy] Using scrcpy server version: ${version} (${launch})`)
+  const serverArgs = buildServerArgs(serial, scid, version, options, launch)
 
   const child = spawn(ADB_PATH, serverArgs, {
     detached: true,
@@ -1607,30 +1709,61 @@ function sessionOptionsMatch(
   return true
 }
 
-export async function startSession(
-  serial: string,
-  options: ScrcpySessionOptions = {}
-): Promise<ScrcpySession> {
-  const serverPath = findScrcpyServer()
-  if (!serverPath) {
-    throw new Error(
-      "scrcpy-server not found. Install scrcpy or set SCRCPY_SERVER_PATH environment variable."
-    )
-  }
-
-  const s = await resolveSerial(serial)
-
-  if (hasActiveSession(s)) {
-    const existing = sessions.get(s)!
-    if (sessionOptionsMatch(existing.options, options)) {
-      return existing
+// Resolves once the server's adb child has exited. dispose() drops the listener
+// when the caller stops waiting first.
+function watchServerExit(
+  server: ScrcpyServerProcess
+): { exited: Promise<void>; dispose: () => void } {
+  let onExit: (() => void) | null = null
+  const exited = new Promise<void>((resolve) => {
+    if (server.exit) {
+      resolve()
+      return
     }
-    // The caller asked for something the running session does not have (e.g.
-    // audio on a video-only session, or a different stayAwake) — restart so
-    // the requested options actually take effect.
-    await stopSession(s)
+    onExit = resolve
+    server.process.once("exit", onExit)
+  })
+  return {
+    exited,
+    dispose: () => {
+      if (onExit) server.process.removeListener("exit", onExit)
+    },
   }
+}
 
+interface LaunchedServer {
+  port: number
+  scid: number
+  serverProcess: ScrcpyServerProcess
+  // The video socket, with the dummy byte already consumed.
+  socket: net.Socket
+  launch: ServerLaunch
+}
+
+class LaunchError extends Error {
+  readonly launch: ServerLaunch
+  readonly server: ScrcpyServerProcess
+
+  constructor(
+    message: string,
+    launch: ServerLaunch,
+    server: ScrcpyServerProcess,
+    options?: ErrorOptions
+  ) {
+    super(message, options)
+    this.launch = launch
+    this.server = server
+  }
+}
+
+// Pushes the server, starts it and waits until it accepts the video socket.
+// On failure everything it set up is torn down again, so the caller can retry.
+async function launchAndConnect(
+  s: string,
+  serverPath: string,
+  options: ScrcpySessionOptions,
+  launch: ServerLaunch
+): Promise<LaunchedServer> {
   await pushScrcpyServer(s, serverPath)
 
   const port = SCRCPY_SERVER_PORT
@@ -1639,13 +1772,11 @@ export async function startSession(
 
   let serverProcess: ScrcpyServerProcess
   try {
-    serverProcess = await startScrcpyServer(s, scid, options)
+    serverProcess = await startScrcpyServer(s, scid, options, launch)
   } catch (err) {
     await removePortForwarding(s, port)
     throw err
   }
-
-  const version = detectScrcpyVersion()
 
   const connectTimeout = 10000
   const retryInterval = 100
@@ -1657,7 +1788,7 @@ export async function startSession(
   // the server hasn't created its LocalServerSocket yet. connectAndVerify
   // reads the dummy byte after TCP connect to confirm the server is live.
   // (scrcpy 4.x still sends the dummy byte; only the codec-meta header
-  // layout differs, handled below via videoMetaLayout.)
+  // layout differs, handled in startSession via videoMetaLayout.)
   while (Date.now() < deadline) {
     try {
       socket = await connectAndVerify(port, 2000)
@@ -1685,11 +1816,58 @@ export async function startSession(
     } catch {
       // Ignore if forwarding doesn't exist
     }
-    throw new Error(
-      formatConnectFailure(port, connectTimeout, serverProcess),
+    throw new LaunchError(
+      formatConnectFailure(port, connectTimeout, serverProcess, launch),
+      launch,
+      serverProcess,
       { cause: lastError }
     )
   }
+
+  return { port, scid, serverProcess, socket, launch }
+}
+
+export async function startSession(
+  serial: string,
+  options: ScrcpySessionOptions = {}
+): Promise<ScrcpySession> {
+  const serverPath = findScrcpyServer()
+  if (!serverPath) {
+    throw new Error(
+      "scrcpy-server not found. Install scrcpy or set SCRCPY_SERVER_PATH environment variable."
+    )
+  }
+
+  const s = await resolveSerial(serial)
+
+  if (hasActiveSession(s)) {
+    const existing = sessions.get(s)!
+    if (sessionOptionsMatch(existing.options, options)) {
+      return existing
+    }
+    // The caller asked for something the running session does not have (e.g.
+    // audio on a video-only session, or a different stayAwake) — restart so
+    // the requested options actually take effect.
+    await stopSession(s)
+  }
+
+  const useLauncher = launcherEnabled() && await pushLauncher(s)
+  let launched: LaunchedServer
+  try {
+    launched = await launchAndConnect(s, serverPath, options, useLauncher ? "launcher" : "direct")
+  } catch (err) {
+    if (!(err instanceof LaunchError && err.launch === "launcher" &&
+        launcherFailedToStart(err.server))) {
+      throw err
+    }
+    console.error(
+      `[scrcpy] The launcher did not start the server on ${s}, retrying without it:`,
+      err.message
+    )
+    launched = await launchAndConnect(s, serverPath, options, "direct")
+  }
+  const { port, scid, serverProcess, socket, launch } = launched
+  const version = detectScrcpyVersion()
 
   let session: ScrcpySession | null = null
   let audioSocket: net.Socket | null = null
@@ -1883,13 +2061,28 @@ export async function startSession(
     // touch coordinate mapping). Without this, touch events sent before the
     // PositionMapper is initialized are silently discarded by the server.
     if (videoAvailable) {
+      // A server that dies while configuring the encoder closes the video
+      // socket without ffmpeg noticing, so the first-frame wait would run out
+      // its timeout and hand back a dead session. Stop waiting when it exits.
+      const exitWatch = watchServerExit(serverProcess)
       try {
-        await startVideoStream(currentSession, socket, overflow)
+        await Promise.race([
+          startVideoStream(currentSession, socket, overflow),
+          exitWatch.exited,
+        ])
       } catch (err) {
         // If the video stream fails to produce a frame, the session is still
         // usable for non-vision tools (key events, text input, etc.)
         const msg = `[scrcpy] Video stream failed for ${s}, session partially ready:`
         console.error(msg, (err as Error).message)
+      } finally {
+        exitWatch.dispose()
+      }
+      const exit = serverProcess.exit
+      if (exit && !currentSession.frameBuffer) {
+        throw new Error(
+          formatServerExitAfterConnect({ stderr: serverProcess.stderr, exit }, launch)
+        )
       }
     }
 
@@ -1911,6 +2104,8 @@ export async function startSession(
     return currentSession
   } catch (err) {
     if (session) {
+      session.videoProcess?.kill()
+      session.controlSocket?.destroy()
       sessions.delete(s)
     }
     socket.destroy()

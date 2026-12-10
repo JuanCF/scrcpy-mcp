@@ -6,6 +6,12 @@ export const SCRCPY_SERVER_PORT = 27183
 
 export const SCRCPY_SERVER_PATH_LOCAL = "/data/local/tmp/scrcpy-server.jar"
 
+// The launcher that starts the server with its options in an environment
+// variable rather than on the command line (see launcher/ScrcpyMcpLauncher.java).
+export const SCRCPY_LAUNCHER_PATH_LOCAL = "/data/local/tmp/scrcpy-mcp-launcher.jar"
+export const SCRCPY_LAUNCHER_CLASS = "ScrcpyMcpLauncher"
+export const SCRCPY_LAUNCHER_ARGS_ENV = "SCRCPY_MCP_ARGS"
+
 export const SCRCPY_SERVER_VERSION = process.env.SCRCPY_SERVER_VERSION || "3.3.4"
 
 /**
