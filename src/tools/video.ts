@@ -39,13 +39,15 @@ export function registerVideoTools(server: McpServer): void {
         }
         const url = await startMjpegServer(s, port)
 
-        const viewerLaunched = await startStreamViewer(s, url)
+        const viewer = await startStreamViewer(s, url)
 
         const structured = {
           status: "started",
           url,
           screenSize: session.screenSize,
-          viewer: viewerLaunched ? "ffplay window opened" : "ffplay not available — open the stream URL manually",
+          viewer: viewer.opened
+            ? "ffplay window opened"
+            : `No viewer window: ${viewer.reason}. Open the stream URL manually.`,
         }
         return {
           content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
