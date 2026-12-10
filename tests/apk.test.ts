@@ -45,6 +45,7 @@ interface Attribute {
   rawValue: number
   dataType: number
   data: number
+  ns?: number
 }
 
 function startElement(name: number, attributes: Attribute[]): Buffer {
@@ -61,7 +62,7 @@ function startElement(name: number, attributes: Attribute[]): Buffer {
   chunk.writeUInt16LE(attributes.length, 28)
   attributes.forEach((attribute, i) => {
     const at = 36 + i * 20
-    chunk.writeUInt32LE(NO_INDEX, at)
+    chunk.writeUInt32LE(attribute.ns ?? NO_INDEX, at)
     chunk.writeUInt32LE(attribute.name, at + 4)
     chunk.writeUInt32LE(attribute.rawValue, at + 8)
     chunk.writeUInt16LE(8, at + 12)
@@ -141,6 +142,18 @@ describe("manifestPackageName", () => {
 
   it("reads a package stored only as a typed string value", () => {
     expect(manifestPackageName(manifest(false, { rawValue: NO_INDEX }))).toBe("com.example.app")
+  })
+
+  it("ignores a namespaced package attribute placed before the real one", () => {
+    // strings: 0 package, 1 manifest, 2 com.example.app, 3 com.attacker.app, 4 a namespace URI
+    const xml = binaryXml(
+      stringPool(["package", "manifest", "com.example.app", "com.attacker.app", "http://example.com/ns"], false),
+      startElement(1, [
+        { ns: 4, name: 0, rawValue: 3, dataType: TYPE_STRING, data: 3 },
+        { name: 0, rawValue: 2, dataType: TYPE_STRING, data: 2 },
+      ])
+    )
+    expect(manifestPackageName(xml)).toBe("com.example.app")
   })
 
   it("returns null without a package attribute", () => {

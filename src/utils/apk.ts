@@ -110,6 +110,8 @@ export function manifestPackageName(xml: Buffer): string | null {
       const attributeCount = xml.readUInt16LE(ext + 12)
       for (let i = 0; i < attributeCount; i++) {
         const attr = ext + attributeStart + i * attributeSize
+        // Android reads only the unnamespaced `package` attribute.
+        if (xml.readUInt32LE(attr) !== NO_INDEX) continue
         if (strings[xml.readUInt32LE(attr + 4)] !== "package") continue
         const rawValue = xml.readUInt32LE(attr + 8)
         if (rawValue !== NO_INDEX) return strings[rawValue] ?? null
