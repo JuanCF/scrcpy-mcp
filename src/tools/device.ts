@@ -7,8 +7,11 @@ import {
   getScreenSize,
   getDeviceProperty,
   execAdb,
+  waitForAdbdRestart,
 } from "../utils/adb.js"
 import {
+  getSession,
+  stopSession,
   hasActiveSession,
   sendControlMessage,
   serializeSetDisplayPower,
@@ -17,6 +20,7 @@ import {
   serializeExpandSettingsPanel,
   serializeCollapsePanels,
 } from "../utils/scrcpy.js"
+import { stopMjpegServer } from "../utils/mjpeg.js"
 
 const requireActiveSession = (
   serial: string,
@@ -52,6 +56,64 @@ function toolError(message: string, extra: Record<string, unknown> = {}) {
       text: JSON.stringify({ error: true, message, ...extra }),
     }],
     isError: true as const,
+  }
+}
+
+// Interfaces that carry mobile data rather than a local network.
+const MOBILE_DATA_INTERFACE = /^(rmnet|rev_rmnet|ccmni|v4-|pdp|seth_|ppp)/
+
+/**
+ * The address to reach the device on over Wi-Fi, from `ip -4 -o addr`: the
+ * first wlan interface's, or else the first one that is neither loopback nor
+ * mobile data (an emulator's eth0, say). Null when there is none.
+ */
+export function pickWifiIp(ipAddrOutput: string): string | null {
+  const addresses = [...ipAddrOutput.matchAll(/^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)\//gm)]
+    .map((match) => ({ iface: match[1], ip: match[2] }))
+  const wifi = addresses.find((address) => /^wlan\d*$/.test(address.iface))
+  if (wifi) return wifi.ip
+  const other = addresses.find(
+    (address) => address.iface !== "lo" && !MOBILE_DATA_INTERFACE.test(address.iface)
+  )
+  return other?.ip ?? null
+}
+
+/**
+ * Whether `adb connect` connected. It exits 0 whether or not it did, and says
+ * "failed to connect" or "cannot connect" when it did not.
+ */
+export function adbConnectSucceeded(output: string): boolean {
+  return /^(already )?connected to /m.test(output)
+}
+
+// `adb tcpip` restarts adbd, which takes a few seconds to listen on the port.
+const WIFI_CONNECT_TIMEOUT_MS = 15000
+const WIFI_CONNECT_RETRY_MS = 1000
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** Connect to address until the device is ready on it, or the time runs out. */
+async function connectOverWifi(address: string): Promise<void> {
+  const deadline = Date.now() + WIFI_CONNECT_TIMEOUT_MS
+  let last: string
+  for (;;) {
+    try {
+      const { stdout, stderr } = await execAdb(["connect", address], 5000)
+      last = (stdout + stderr).trim()
+      if (adbConnectSucceeded(last)) {
+        const { stdout: state } = await execAdb(["-s", address, "get-state"], 5000)
+        if (state.trim() === "device") return
+        last = `${address} is ${state.trim()}`
+      }
+    } catch (error) {
+      last = (error as Error).message
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`could not connect to ${address} within ${WIFI_CONNECT_TIMEOUT_MS / 1000} s: ${last}`)
+    }
+    await sleep(WIFI_CONNECT_RETRY_MS)
   }
 }
 
@@ -227,7 +289,7 @@ export function registerDeviceTools(server: McpServer) {
   server.registerTool(
     "connect_wifi",
     {
-      description: "Enable WiFi ADB and connect to the device wirelessly. Returns the connection address.",
+      description: "Enable WiFi ADB and connect to the device wirelessly. Returns the connection address, to pass as serial from then on. The device must be on Wi-Fi and plugged in over USB. Switching ADB to Wi-Fi restarts it on the device, so an active scrcpy session is stopped first; start a new one with the returned address.",
       inputSchema: {
         port: z
           .number()
@@ -239,7 +301,8 @@ export function registerDeviceTools(server: McpServer) {
       },
       outputSchema: {
         success: z.boolean().describe("Whether the wireless connection was established"),
-        address: z.string().optional().describe("The host:port the device was connected on"),
+        address: z.string().optional().describe("The host:port the device was connected on; use it as serial"),
+        sessionStopped: z.boolean().optional().describe("Whether a scrcpy session was stopped to make the switch"),
         message: z.string().describe("Human-readable description of the result"),
       },
       annotations: {
@@ -251,27 +314,51 @@ export function registerDeviceTools(server: McpServer) {
       },
     },
     async ({ port, serial }) => {
+      // Outside the try, so a failure after the session was stopped still
+      // reports that it was.
+      let sessionStopped = false;
       try {
         const s = await resolveSerial(serial);
 
-        await execAdb(["-s", s, "tcpip", String(port)], 10000);
-
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-
-        const ipOutput = await execAdbShell(s, "ip route");
-        const ipMatch = ipOutput.match(/src\s+(\d+\.\d+\.\d+\.\d+)/);
-        if (!ipMatch) {
+        // Read the address while USB still works: `adb tcpip` restarts adbd,
+        // which drops the USB connection for a few seconds.
+        const ip = pickWifiIp(await execAdbShell(s, "ip -4 -o addr"));
+        if (!ip) {
           return toolError("Could not determine device IP address. Ensure the device is connected to WiFi.");
         }
-        const ip = ipMatch[1];
         const address = `${ip}:${port}`;
 
-        await execAdb(["connect", address], 10000);
+        // The restart would cut the session off; stopping it first restores the
+        // settings it changed and frees its port forwarding.
+        if (getSession(s) !== undefined) {
+          await stopSession(s);
+          stopMjpegServer(s);
+          sessionStopped = true;
+        }
 
-        return actionOk(`Connected to ${address}`, { address });
+        await execAdb(["-s", s, "tcpip", String(port)], 10000);
+        // Let USB come back before returning, so the device does not vanish
+        // from device_list and USB commands right after the switch.
+        try {
+          await waitForAdbdRestart(s);
+        } catch (error) {
+          console.error(`[connect_wifi] ${s} did not come back over USB: ${(error as Error).message}`);
+        }
+        await connectOverWifi(address);
+
+        const message = `Connected to ${address} over Wi-Fi. Use "${address}" as serial from now on` +
+          (sessionStopped
+            ? `. The scrcpy session was stopped to make the switch; start a new one with serial "${address}".`
+            : ".");
+        return actionOk(message, { address, sessionStopped });
       } catch (error) {
         const err = error as Error;
-        return toolError(`Failed to connect via WiFi: ${err.message}`);
+        if (!sessionStopped) return toolError(`Failed to connect via WiFi: ${err.message}`);
+        return toolError(
+          `Failed to connect via WiFi: ${err.message}. The scrcpy session was stopped before ` +
+            "the switch; start it again with start_session.",
+          { sessionStopped }
+        );
       }
     }
   );
