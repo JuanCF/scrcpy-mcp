@@ -207,13 +207,17 @@ describe("App Tools Integration", () => {
       const installParsed = parseResult(installResult) as {
         success: boolean
         message: string
+        packageName?: string
       }
       expect(installParsed.success).toBe(true)
 
       // Past this point the APK is on the device, so the uninstall has to happen
-      // even if the assertion below fails — otherwise a red run leaves the test
+      // even if an assertion below fails — otherwise a red run leaves the test
       // app installed and the next run's install is no longer a clean one.
       try {
+        // Read from the APK itself, so an agent can start the app right away.
+        expect(installParsed.packageName).toBe(testApkPackage)
+
         const uninstallResult = await callTool("app_uninstall", { packageName: testApkPackage })
         const uninstallParsed = parseResult(uninstallResult) as {
           success: boolean

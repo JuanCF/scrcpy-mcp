@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { execAdb, execAdbShell, resolveSerial } from "../utils/adb.js"
 import { hasActiveSession, startAppViaScrcpy } from "../utils/scrcpy.js"
+import { apkPackageName } from "../utils/apk.js"
 
 export function isValidPackageName(name: string): boolean {
   return /^(?:[A-Za-z][A-Za-z0-9_]*)(?:\.(?:[A-Za-z][A-Za-z0-9_]*))+$/.test(name)
@@ -159,7 +160,7 @@ export function registerAppTools(server: McpServer): void {
   server.registerTool(
     "app_install",
     {
-      description: "Install an APK file on the device from the host machine.",
+      description: "Install an APK file on the device from the host machine. Returns the package name the APK declares, for app_start and the other app tools.",
       inputSchema: {
         apkPath: z.string().describe("Absolute path to the APK file on the host machine"),
         serial: z.string().optional().describe("Device serial number"),
@@ -167,6 +168,7 @@ export function registerAppTools(server: McpServer): void {
       outputSchema: {
         success: z.boolean().describe("Whether the APK installed successfully"),
         message: z.string().describe("Install result or error output from adb"),
+        packageName: z.string().optional().describe("Package name the APK declares, when it could be read"),
       },
       annotations: {
         title: "Install APK",
@@ -191,9 +193,19 @@ export function registerAppTools(server: McpServer): void {
         const { stdout, stderr } = await execAdb(["-s", s, "install", "-r", apkPath])
         const output = (stdout + stderr).trim()
         const success = output.includes("Success")
+        if (!success) return dataOk({ success, message: output })
+        // Read from the APK on the host, so the agent need not find it some
+        // other way before it can start the app.
+        const packageName = await apkPackageName(apkPath).catch((error) => {
+          console.error(`[app_install] Could not read the package name of ${apkPath}: ${(error as Error).message}`)
+          return null
+        })
         return dataOk({
           success,
-          message: success ? `APK installed: ${apkPath}` : output,
+          message: packageName
+            ? `APK installed: ${apkPath} (package ${packageName})`
+            : `APK installed: ${apkPath}`,
+          ...(packageName ? { packageName } : {}),
         })
       } catch (error) {
         const err = error as Error
