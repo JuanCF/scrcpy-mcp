@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "scrcpy-mcp",
   "version": "0.5.0",
-  "description": "MCP server for Android device control via ADB and scrcpy — gives AI agents vision and control over Android devices",
+  "description": "MCP server for Android device control via ADB and scrcpy \u2014 gives AI agents vision and control over Android devices",
   "homepage": "https://github.com/JuanCF/scrcpy-mcp",
   "icon": "icon.png",
   "author": {
@@ -16,7 +16,15 @@
       "args": [
         "${__dirname}/dist/index.js"
       ],
-      "env": {}
+      "env": {
+        "ADB_PATH": "${user_config.ADB_PATH}",
+        "ANDROID_SERIAL": "${user_config.ANDROID_SERIAL}",
+        "SCRCPY_SERVER_PATH": "${user_config.SCRCPY_SERVER_PATH}",
+        "SCRCPY_SERVER_VERSION": "${user_config.SCRCPY_SERVER_VERSION}",
+        "FFMPEG_PATH": "${user_config.FFMPEG_PATH}",
+        "FFPLAY_PATH": "${user_config.FFPLAY_PATH}",
+        "SCRCPY_MCP_LAUNCHER": "${user_config.SCRCPY_MCP_LAUNCHER}"
+      }
     }
   },
   "tools": [
@@ -43,6 +51,18 @@
     {
       "name": "app_uninstall",
       "description": "Uninstall an app from the device."
+    },
+    {
+      "name": "audio_capture",
+      "description": "Capture a bounded clip of device audio and return it as an audio content block. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Returns the audio to the caller as an audio content block \u2014 use audio_record_start to write a long capture to a file on the host instead."
+    },
+    {
+      "name": "audio_record_start",
+      "description": "Start capturing device audio to a file on the host. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Recordings are automatically stopped after maxDuration seconds (default 300). Unlike screen_record_* this writes to the host filesystem directly."
+    },
+    {
+      "name": "audio_record_stop",
+      "description": "Stop capturing device audio and finalise the file on the host. Returns the file path, size, and duration."
     },
     {
       "name": "clipboard_get",
@@ -141,12 +161,20 @@
       "description": "Execute an arbitrary ADB shell command on the device and return the output. Use this for any device operation not covered by other tools."
     },
     {
+      "name": "start_audio_stream",
+      "description": "Stream device audio to the host's speakers via ffplay. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while streaming. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio."
+    },
+    {
       "name": "start_session",
       "description": "Start a scrcpy session for fast input control and screenshots. When a session is active, tap/swipe/text/screenshot are 10-50x faster. Requires scrcpy-server to be installed."
     },
     {
       "name": "start_video_stream",
-      "description": "Start an HTTP MJPEG video stream of the device screen. Opens a native ffplay window that connects to the stream URL. Requires an active scrcpy session."
+      "description": "Start an HTTP MJPEG video stream of the device screen and open a viewer window (ffplay). Starts a scrcpy session automatically if needed."
+    },
+    {
+      "name": "stop_audio_stream",
+      "description": "Stop streaming device audio to the host's speakers."
     },
     {
       "name": "stop_session",
@@ -171,6 +199,10 @@
     {
       "name": "ui_find_element",
       "description": "Find UI elements on screen by text, resource ID, class name, or content description. Returns matching elements with their tap coordinates. At least one search criterion must be provided."
+    },
+    {
+      "name": "version",
+      "description": "Report which scrcpy version is being used by the MCP server. The version always describes the scrcpy-server file the session pushes: it comes from the SCRCPY_SERVER_VERSION environment variable, or from the scrcpy client belonging to the same install as that server, or a built-in default."
     }
   ],
   "compatibility": {
@@ -180,7 +212,7 @@
       "linux"
     ],
     "runtimes": {
-      "node": ">= 22"
+      "node": ">= 24"
     }
   },
   "user_config": {
@@ -189,42 +221,56 @@
       "title": "Path to ADB Binary",
       "description": "Path to ADB binary (optional, default: adb)",
       "required": false,
-      "sensitive": false
+      "sensitive": false,
+      "default": ""
     },
     "ANDROID_SERIAL": {
       "type": "string",
       "title": "Android Serial Number",
       "description": "Device serial number (optional, for multiple devices)",
       "required": false,
-      "sensitive": false
+      "sensitive": false,
+      "default": ""
     },
     "SCRCPY_SERVER_PATH": {
       "type": "string",
       "title": "Scrcpy Binary Path",
       "description": "Path to scrcpy-server binary (optional)",
       "required": false,
-      "sensitive": false
+      "sensitive": false,
+      "default": ""
     },
     "SCRCPY_SERVER_VERSION": {
       "type": "string",
       "title": "Scrcpy Version Number",
       "description": "Version of scrcpy-server (optional)",
       "required": false,
-      "sensitive": false
+      "sensitive": false,
+      "default": ""
     },
     "FFMPEG_PATH": {
       "type": "string",
       "title": "Path to FFmpeg Binary",
       "description": "Path to ffmpeg binary (optional, default: ffmpeg)",
       "required": false,
-      "sensitive": false
+      "sensitive": false,
+      "default": ""
     },
     "FFPLAY_PATH": {
       "type": "string",
       "title": "Path to FFplay Binary",
       "description": "Path to ffplay binary (optional, default: ffplay)",
       "required": false,
-      "sensitive": false
+      "sensitive": false,
+      "default": ""
+    },
+    "SCRCPY_MCP_LAUNCHER": {
+      "type": "string",
+      "title": "Disable the scrcpy server launcher",
+      "description": "Set to 0 to start the scrcpy server directly instead of through scrcpy-mcp's launcher, which avoids a Samsung firmware crash (optional, for debugging)",
+      "required": false,
+      "sensitive": false,
+      "default": ""
     }
   },
   "keywords": [
