@@ -1153,7 +1153,12 @@ function buildServerOptions(
     "video=true",
     "cleanup=true",
     "power_off_on_close=false",
-    "clipboard_autosync=true",
+    // Off, so the server answers GET_CLIPBOARD with the device clipboard. With
+    // autosync on, it never answers that request and only reports a clipboard
+    // when it changes, so clipboard_get returned text only when such a change
+    // happened to arrive while it waited (right after clipboard_set) and
+    // otherwise timed out. Nothing here uses the automatic sync itself.
+    "clipboard_autosync=false",
     "downsize_on_error=false",
     "send_device_meta=true",
     "send_frame_meta=false",
