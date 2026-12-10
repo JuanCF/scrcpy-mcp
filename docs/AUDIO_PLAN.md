@@ -44,10 +44,10 @@ follow-ups and remain explicitly optional.
 | **F** | `audio_capture` — a bounded clip returned to the *agent* as an MCP audio content block | A | 2–3 h |
 | **G** | Recording limits (`maxDuration`, size ceiling, free-space check) + mid-capture device loss | A | 2–3 h |
 
-**Shipped:** A → C → B. See the [Task Checklist](#15-task-checklist) for what
-remains outstanding from that delivery.
+**Shipped:** A → C → B (#62), then F and G (#65), all released in 0.6.0. See the
+[Task Checklist](#15-task-checklist) for what remains outstanding.
 
-**Committed next: F, then G.** Both depend only on A, and neither waits on D or
+**F and G came next** (#65). Both depend only on A, and neither waits on D or
 E. F is the capability the project's own premise asks for — this server exists to
 give an agent vision and control, and after A–C audio reaches the host's speakers
 and the host's disk but never the agent. G bounds what C deliberately left
@@ -935,11 +935,11 @@ the Decisions Log). Sections below stay in letter order for cross-referencing.
 - [x] `npm run lint` · `npm run build` · `npm run test` — clean, 211 unit tests passing (2026-09-22)
 - [ ] `npm run inspect` — verify the new tools; not recorded as run
 - [x] README / AGENTS / PLAN / ROADMAP updates — README Audio section + 40-tool count, AGENTS `audio.ts` in both trees, PLAN §5.3c, ROADMAP 6.2.1–6.2.3
-- [ ] Version bump + changelog — **outstanding**: audio landed in #62, *after* the v0.5.0 release (#61), so `package.json` is still `0.5.0` and the feature is unreleased
+- [x] Version bump + changelog — released in 0.6.0; the release PR's description is the changelog
 
 ### Ship — F + G
 
 - [ ] `npm run lint` · `npm run build` · `npm run test`
 - [ ] `npm run inspect` — verify `audio_capture` renders its audio block
 - [ ] README / AGENTS / PLAN / ROADMAP updates (§13)
-- [ ] Version bump + changelog
+- [x] Version bump + changelog — released in 0.6.0, with A–C
