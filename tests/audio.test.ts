@@ -30,6 +30,11 @@ import {
   pcmDurationSeconds,
   createRecordingSink,
   createClipSink,
+  createPlaybackSink,
+  playbackArgs,
+  playbackStartupFailure,
+  channelArgsFromHelp,
+  startPlayback,
   ffmpegHasLibopus,
   classifyFfmpegExit,
 } from "../src/utils/audio.js"
@@ -42,8 +47,12 @@ import {
   recordingBudgetBytes,
   claimAudioSink,
   releaseAudioSink,
+  requestPlaybackStop,
+  takePlaybackStopRequest,
+  finishPlaybackStart,
   type ActiveRecording,
 } from "../src/tools/audio.js"
+import type { PlaybackSink } from "../src/utils/audio.js"
 import { probeBinary } from "../src/utils/ffmpeg.js"
 
 describe("parseAudioHeader", () => {
@@ -729,5 +738,252 @@ describe("onAudioHubStopped cleans up every sink type", () => {
 
     expect(ended).toContain("playback")
     expect(ended).toContain("clip")
+  })
+})
+
+describe("playback sink", () => {
+  const originalFfplay = process.env.FFPLAY_PATH
+  const originalSdlDriver = process.env.SDL_AUDIODRIVER
+  let tmpDir: string
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-ffplay-"))
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    if (originalFfplay === undefined) delete process.env.FFPLAY_PATH
+    else process.env.FFPLAY_PATH = originalFfplay
+    if (originalSdlDriver === undefined) delete process.env.SDL_AUDIODRIVER
+    else process.env.SDL_AUDIODRIVER = originalSdlDriver
+  })
+
+  function fakeFfplay(script: string): void {
+    const file = path.join(tmpDir, "ffplay")
+    fs.writeFileSync(file, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    process.env.FFPLAY_PATH = file
+  }
+
+  // What `ffplay -hide_banner -h demuxer=s16le` prints for the pcm demuxer.
+  const helpFfmpeg8 =
+    "pcm demuxer AVOptions:\n" +
+    "  -sample_rate       <int>        .D.........  (from 0 to INT_MAX) (default 44100)\n" +
+    "  -ch_layout         <channel_layout> .D.........  (default \"mono\")\n"
+  const helpFfmpeg44 =
+    "pcm demuxer AVOptions:\n" +
+    "  -sample_rate       <int>        .D.........  (from 0 to INT_MAX) (default 44100)\n" +
+    "  -channels          <int>        .D.........  (from 0 to INT_MAX) (default 1)\n"
+  const helpFfmpeg6 = helpFfmpeg44 +
+    "  -ch_layout         <channel_layout> .D.........  (default \"mono\")\n"
+
+  it("passes the channels as a layout to ffplay 5.1 and later", () => {
+    // ffplay 7+ rejects `-ac 2` ("Option not found") and exits at once.
+    expect(channelArgsFromHelp(helpFfmpeg8)).toEqual(["-ch_layout", "stereo"])
+    expect(channelArgsFromHelp(helpFfmpeg6)).toEqual(["-ch_layout", "stereo"])
+  })
+
+  it("keeps -ac for ffplay older than 5.1, which has no ch_layout", () => {
+    expect(channelArgsFromHelp(helpFfmpeg44)).toEqual(["-ac", "2"])
+  })
+
+  it("uses the layout when ffplay's help cannot be read", () => {
+    expect(channelArgsFromHelp("")).toEqual(["-ch_layout", "stereo"])
+  })
+
+  it("asks the installed ffplay which channel option it takes", () => {
+    if (!probeBinary("ffplay")) return
+    const args = playbackArgs()
+    const accepted = args.includes("-ch_layout") || args.includes("-ac")
+    expect(accepted).toBe(true)
+  })
+
+  it("is accepted by the installed ffplay", async () => {
+    if (!probeBinary("ffplay")) return
+    // The dummy driver plays nothing, so this runs silently and without a
+    // sound card; argument errors still make ffplay exit at once.
+    process.env.SDL_AUDIODRIVER = "dummy"
+
+    const sink = createPlaybackSink("test-serial")
+    await sink.ready
+    expect(await playbackStartupFailure(sink, 500)).toBeNull()
+    sink.end()
+    await sink.exited
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "reports an ffplay that exits right after starting, with what it said",
+    async () => {
+      fakeFfplay(
+        "echo \"Failed to set value '2' for option 'ac': Option not found\" >&2\nexit 1"
+      )
+      const sink = createPlaybackSink("test-serial")
+      await sink.ready
+
+      const failure = await playbackStartupFailure(sink, 2000)
+      expect(failure).toContain("exited right after starting (exit code 1)")
+      expect(failure).toContain("Option not found")
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "treats a clean exit before any input ended as a failure too",
+    async () => {
+      fakeFfplay("exit 0")
+      const sink = createPlaybackSink("test-serial")
+      await sink.ready
+      expect(await playbackStartupFailure(sink, 2000)).toContain("exit code 0")
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "reports nothing while ffplay keeps running",
+    async () => {
+      fakeFfplay("exec sleep 5")
+      const sink = createPlaybackSink("test-serial")
+      await sink.ready
+      expect(await playbackStartupFailure(sink, 200)).toBeNull()
+      sink.end()
+      await sink.exited
+      expect(sink.exit).not.toBeNull()
+    }
+  )
+})
+
+describe("startPlayback", () => {
+  const serial = "test-playback"
+  const originalFfplay = process.env.FFPLAY_PATH
+  let socket: net.Socket
+  let tmpDir: string
+  let feeder: NodeJS.Timeout | null = null
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-ffplay-"))
+    socket = new EventEmitter() as unknown as net.Socket
+    socket.resume = vi.fn()
+    socket.off = socket.off.bind(socket)
+    socket.on = socket.on.bind(socket)
+    startAudioHub(serial, socket)
+  })
+
+  afterEach(() => {
+    if (feeder) clearInterval(feeder)
+    feeder = null
+    stopAudioHub(serial)
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    if (originalFfplay === undefined) delete process.env.FFPLAY_PATH
+    else process.env.FFPLAY_PATH = originalFfplay
+  })
+
+  function fakeFfplay(script: string): void {
+    const file = path.join(tmpDir, "ffplay")
+    fs.writeFileSync(file, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    process.env.FFPLAY_PATH = file
+  }
+
+  // The device's PCM arriving on the audio socket, as while something plays.
+  function feedPcm(): void {
+    feeder = setInterval(() => socket.emit("data", Buffer.alloc(3840)), 20)
+  }
+
+  it.skipIf(process.platform === "win32")(
+    "catches an ffplay that fails once it reads audio, and leaves nothing attached",
+    async () => {
+      // Like ffplay with no usable host output: it only tries to open the
+      // device, and fails, after reading its first input.
+      fakeFfplay("head -c 1 >/dev/null\necho 'SDL could not open the audio device' >&2\nexit 1")
+      feedPcm()
+
+      await expect(startPlayback(serial, 2000)).rejects.toThrow(
+        /exited right after starting \(exit code 1\).*could not open the audio device/
+      )
+      expect(listAudioSinks(serial)).toEqual([])
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "returns the attached sink while ffplay keeps playing",
+    async () => {
+      fakeFfplay("exec cat >/dev/null")
+      feedPcm()
+
+      const sink = await startPlayback(serial, 300)
+      expect(listAudioSinks(serial)).toEqual(["playback"])
+      detachAudioSink(serial, "playback")
+      await sink.exited
+    }
+  )
+
+  it("refuses when the audio hub is not running", async () => {
+    if (!probeBinary("ffplay")) return
+    stopAudioHub(serial)
+    await expect(startPlayback(serial, 300)).rejects.toThrow(/audio hub is not running/)
+  })
+})
+
+describe("stopping a playback that is still starting", () => {
+  const serial = "starting-device"
+  let socket: net.Socket
+
+  function fakePlaybackSink(): PlaybackSink {
+    return {
+      id: "playback",
+      write: () => {},
+      end: vi.fn(),
+      exited: new Promise<void>(() => {}),
+      exit: null,
+      stderr: "",
+    } as unknown as PlaybackSink
+  }
+
+  beforeEach(() => {
+    socket = new EventEmitter() as unknown as net.Socket
+    socket.resume = vi.fn()
+    socket.off = socket.off.bind(socket)
+    socket.on = socket.on.bind(socket)
+    startAudioHub(serial, socket)
+  })
+
+  afterEach(() => {
+    takePlaybackStopRequest(serial)
+    releaseAudioSink(serial, "playback")
+    stopAudioHub(serial)
+  })
+
+  it("has nothing to stop when no start is in progress", () => {
+    expect(requestPlaybackStop(serial)).toBe(false)
+    expect(takePlaybackStopRequest(serial)).toBe(false)
+  })
+
+  it("records a stop that arrives while start_audio_stream holds its claim", () => {
+    expect(claimAudioSink(serial, "playback")).toBe(true)
+    expect(requestPlaybackStop(serial)).toBe(true)
+    expect(takePlaybackStopRequest(serial)).toBe(true)
+    expect(takePlaybackStopRequest(serial)).toBe(false)
+  })
+
+  it("ends a sink that was attached during startup when a stop arrived meanwhile", () => {
+    // startPlayback attaches the sink before its startup check; a stop during
+    // that check found nothing registered and could not end it.
+    claimAudioSink(serial, "playback")
+    const sink = fakePlaybackSink()
+    attachAudioSink(serial, sink)
+    requestPlaybackStop(serial)
+
+    expect(finishPlaybackStart(serial, sink)).toBe(false)
+    expect(sink.end).toHaveBeenCalled()
+    expect(listAudioSinks(serial)).toEqual([])
+  })
+
+  it("registers the sink when no stop arrived", () => {
+    claimAudioSink(serial, "playback")
+    const sink = fakePlaybackSink()
+    attachAudioSink(serial, sink)
+
+    expect(finishPlaybackStart(serial, sink)).toBe(true)
+    expect(sink.end).not.toHaveBeenCalled()
+    expect(listAudioSinks(serial)).toEqual(["playback"])
+    // Registered, so a stop now finds the sink rather than being recorded.
+    releaseAudioSink(serial, "playback")
+    expect(requestPlaybackStop(serial)).toBe(false)
   })
 })

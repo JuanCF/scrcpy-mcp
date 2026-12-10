@@ -6,6 +6,7 @@ import * as path from "path"
 import {
   AUDIO_SAMPLE_RATE,
   AUDIO_CHANNELS,
+  AUDIO_CHANNEL_LAYOUT,
   AUDIO_SAMPLE_FORMAT,
   AUDIO_BYTES_PER_SAMPLE,
 } from "./constants.js"
@@ -152,14 +153,68 @@ export function stopAudioHub(serial: string): void {
   }
 }
 
+export interface PlaybackExit {
+  code: number | null
+  signal: NodeJS.Signals | null
+}
+
 export interface PlaybackSink extends AudioSink {
   process: ChildProcess
   /** Settles once ffplay has actually spawned; rejects if the spawn fails. */
   ready: Promise<void>
+  /** Settles once ffplay has exited, whether or not it was asked to. */
+  exited: Promise<void>
+  /** How ffplay exited, or null while it runs. */
+  readonly exit: PlaybackExit | null
+  /** The last MAX_PLAYBACK_STDERR_BYTES ffplay wrote to stderr. */
+  readonly stderr: string
 }
 
-export function createPlaybackSink(serial: string): PlaybackSink {
-  const proc = spawn(findFfplay(), [
+// ffplay only writes errors (-loglevel error), and the one that explains an
+// exit is the last thing it says.
+const MAX_PLAYBACK_STDERR_BYTES = 4096
+
+/**
+ * The channel options for ffplay's raw PCM input, from what its pcm demuxer
+ * lists in `ffplay -h demuxer=s16le`. FFmpeg 5.1 added `ch_layout`, and
+ * FFmpeg 7 removed `channels`, which `-ac` used to set: ffplay 7+ rejects
+ * `-ac 2` with "Option not found" and exits at once, while ffplay older than
+ * 5.1 (Ubuntu 22.04 ships 4.4) knows only `channels`. Exported for tests.
+ */
+export function channelArgsFromHelp(help: string): string[] {
+  const hasLayout = /^\s*-ch_layout\b/m.test(help)
+  const hasChannels = /^\s*-channels\b/m.test(help)
+  if (!hasLayout && hasChannels) return ["-ac", String(AUDIO_CHANNELS)]
+  return ["-ch_layout", AUDIO_CHANNEL_LAYOUT]
+}
+
+const channelArgsByFfplay = new Map<string, string[]>()
+
+// Asked once per ffplay binary. If ffplay cannot answer, the current option
+// is used: an ffplay too broken to print its help will not play either, and
+// the startup check reports why.
+function playbackChannelArgs(ffplay: string): string[] {
+  const cached = channelArgsByFfplay.get(ffplay)
+  if (cached) return cached
+
+  let help = ""
+  try {
+    help = execFileSync(ffplay, ["-hide_banner", "-h", `demuxer=${AUDIO_SAMPLE_FORMAT}`], {
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+  } catch (err) {
+    console.error(`[audio] Could not read ffplay's demuxer options:`, (err as Error).message)
+  }
+  const args = channelArgsFromHelp(help)
+  channelArgsByFfplay.set(ffplay, args)
+  return args
+}
+
+/** ffplay's arguments for the raw PCM the server sends. Exported for tests. */
+export function playbackArgs(ffplay: string = findFfplay()): string[] {
+  return [
     "-hide_banner",
     "-loglevel", "error",
     "-nodisp",
@@ -168,9 +223,14 @@ export function createPlaybackSink(serial: string): PlaybackSink {
     "-flags", "low_delay",
     "-f", AUDIO_SAMPLE_FORMAT,
     "-ar", String(AUDIO_SAMPLE_RATE),
-    "-ac", String(AUDIO_CHANNELS),
+    ...playbackChannelArgs(ffplay),
     "-i", "pipe:0",
-  ])
+  ]
+}
+
+export function createPlaybackSink(serial: string): PlaybackSink {
+  const ffplay = findFfplay()
+  const proc = spawn(ffplay, playbackArgs(ffplay))
 
   // A failed spawn (binary vanished between probeBinary and here, EACCES, …)
   // emits "error" and never "exit"; without a listener that exception is
@@ -183,18 +243,34 @@ export function createPlaybackSink(serial: string): PlaybackSink {
     console.error(`[audio] ffplay process error for ${serial}:`, err.message)
   })
 
+  let stderrBuffer = Buffer.alloc(0)
   proc.stderr?.on("data", (data: Buffer) => {
+    stderrBuffer = Buffer.concat([stderrBuffer, data])
+    if (stderrBuffer.length > MAX_PLAYBACK_STDERR_BYTES) {
+      stderrBuffer = stderrBuffer.subarray(stderrBuffer.length - MAX_PLAYBACK_STDERR_BYTES)
+    }
     console.error(`[audio] ffplay stderr for ${serial}:`, data.toString().trim())
   })
 
   // ffplay exits non-zero when we kill it, which is what stopping the stream
-  // does — only report an exit we did not ask for.
+  // does — only report an exit we did not ask for. Any such exit is a failure,
+  // even with code 0: with -autoexit ffplay only ends cleanly at end of input,
+  // and its input only ends when we stop it.
   let stopping = false
+  let exitInfo: PlaybackExit | null = null
 
-  proc.on("exit", (code) => {
-    if (!stopping && code !== 0 && code !== null) {
-      console.error(`[audio] ffplay exited with code ${code} for ${serial}`)
-    }
+  const exited = new Promise<void>((resolve) => {
+    proc.once("exit", (code, signal) => {
+      exitInfo = { code, signal }
+      if (!stopping) {
+        console.error(
+          `[audio] ffplay exited unexpectedly (${describePlaybackExit(exitInfo)}) for ${serial}`
+        )
+      }
+      resolve()
+    })
+    // A spawn failure emits "error" and never "exit".
+    proc.once("error", () => resolve())
   })
 
   const stdin = proc.stdin
@@ -219,6 +295,9 @@ export function createPlaybackSink(serial: string): PlaybackSink {
     id: "playback",
     process: proc,
     ready,
+    exited,
+    get exit() { return exitInfo },
+    get stderr() { return stderrBuffer.toString("utf8") },
     write: (chunk: Buffer) => {
       if (backpressured) return
       if (stdin && !stdin.destroyed) {
@@ -240,6 +319,65 @@ export function createPlaybackSink(serial: string): PlaybackSink {
       }
     },
   }
+}
+
+function describePlaybackExit(exit: PlaybackExit): string {
+  return exit.signal ? `signal ${exit.signal}` : `exit code ${exit.code}`
+}
+
+/**
+ * Waits graceMs for a freshly spawned ffplay to fail. Returns why it exited,
+ * or null if it is still running: ffplay rejects bad arguments and a missing
+ * audio device right away, and reports nothing back once it is running, so
+ * this is the only point where the tool can still say the stream failed.
+ */
+export async function playbackStartupFailure(
+  sink: Pick<PlaybackSink, "exited" | "exit" | "stderr">,
+  graceMs: number
+): Promise<string | null> {
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([
+    sink.exited,
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, graceMs) }),
+  ])
+  clearTimeout(timer)
+
+  const exit = sink.exit
+  if (!exit) return null
+  const stderr = sink.stderr.trim()
+  return `ffplay exited right after starting (${describePlaybackExit(exit)})` +
+    (stderr ? `: ${stderr}` : "")
+}
+
+/**
+ * Starts ffplay and feeds it the device's audio. The sink is attached before
+ * the startup check: ffplay only opens the host's audio output once it has
+ * read some input, so an idle ffplay would pass the check even with no usable
+ * output. Throws, with nothing left attached or running, if ffplay cannot
+ * start, the audio hub is gone, or ffplay exits within graceMs.
+ */
+export async function startPlayback(serial: string, graceMs: number): Promise<PlaybackSink> {
+  const sink = createPlaybackSink(serial)
+  try {
+    await sink.ready
+  } catch (err) {
+    sink.end()
+    throw new Error(`ffplay failed to start: ${(err as Error).message}`, { cause: err })
+  }
+
+  if (!attachAudioSink(serial, sink)) {
+    sink.end()
+    throw new Error(
+      "The audio stream is not available for this device; the scrcpy audio hub is not running."
+    )
+  }
+
+  const failure = await playbackStartupFailure(sink, graceMs)
+  if (failure) {
+    detachAudioSink(serial, sink.id)
+    throw new Error(failure)
+  }
+  return sink
 }
 
 export interface RecordingSink extends AudioSink {

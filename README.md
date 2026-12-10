@@ -192,6 +192,18 @@ turn audio on.
 
 > **Heads up:** Audio capture is **opt-in** and requires **Android 11+**. The default source `output` uses `REMOTE_SUBMIX`, which **mutes the device's own speakers** while capturing — the audio is moved to the host, not copied. Use `audioSource: "playback"` with `audioDup: true` (Android 13+) to keep the device audible. Recordings are saved on the **host** filesystem.
 
+Where the device's sound ends up depends on `audioSource` and `audioDup` (session options, also accepted by `start_audio_stream`):
+
+| Options | How the device captures audio | Device speaker | Host |
+|---------|-------------------------------|----------------|------|
+| `audioSource: "output"` (default) | Android routes the whole audio output to a virtual capture device (`REMOTE_SUBMIX`) instead of the speaker | Muted | Plays |
+| `audioSource: "playback"` | Android's playback-capture API takes the audio apps play as media (Android 13+) | Muted for that audio | Plays |
+| `audioSource: "playback"` + `audioDup: true` | The same capture, and Android keeps playing it on the device (Android 13+) | Plays | Plays |
+
+- **`playback` only takes media, and apps can opt out.** It captures what apps play as media (music, videos), so notification sounds, ringtones and alarms stay on the device. Apps can also opt out of playback capture. Either way that audio plays on the device and never reaches the host. `output` captures the whole output, at the cost of muting the device.
+- **The host lags slightly.** With `audioDup`, the host's copy travels over adb and through ffplay, so it trails the device by a fraction of a second and the two can sound like an echo when both are audible.
+- The device's speaker comes back when the session ends.
+
 | Tool | Description |
 |------|-------------|
 | `start_audio_stream` | Stream device audio to the host's speakers via ffplay. Restarts the scrcpy session if it was started without audio. |
@@ -326,6 +338,12 @@ Start the session with `stayAwake: true` (plugged in only) or `screenOffTimeout:
 
 **`start_audio_stream` says ffplay was not found**
 Install ffmpeg (ffplay ships with it), or set `FFPLAY_PATH` to the binary. The same applies to `audio_record_start` and `FFMPEG_PATH`.
+
+**Audio plays on the device but not on the host**
+With `audioSource: "playback"`, only audio that apps play as media is captured, and an app can opt out of capture altogether; Android does not hand that audio over. Use the default `output` source, which captures the whole output but mutes the device while it runs.
+
+**`start_audio_stream` fails with "ffplay exited right after starting"**
+The host's ffplay quit before playing anything; the error includes what ffplay printed. If it is `Option not found`, update scrcpy-mcp: releases up to 0.5.0 pass a channel option that ffplay from FFmpeg 7 on (Ubuntu 26.04 ships 8) no longer accepts. Otherwise check that ffplay can open the host's audio output.
 
 **Audio recording is silent**
 `REMOTE_SUBMIX` only captures what apps are actually playing — a recording made while nothing plays is digital silence, which is expected. Also check the device is not muted, and remember the default `output` source moves the audio to the host, so the device goes quiet while capturing. Use `audioSource: "playback"` with `audioDup: true` (Android 13+) to keep it audible.
