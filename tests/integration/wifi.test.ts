@@ -4,11 +4,13 @@ import { connectClient, disconnectClient, callTool, parseResult } from "./mcp-cl
 
 const runWifiTests = process.env.TEST_WIFI === "1"
 
-/** Whether adbd on the device listens on TCP, as `adb tcpip` makes it. */
+/**
+ * Whether adbd on the device listens on TCP, as `adb tcpip` makes it. adbd
+ * listens only on a positive port: unset, 0 and -1 all mean USB only.
+ */
 async function adbdOnTcp(serial: string): Promise<boolean> {
   const { stdout } = await execAdb(["-s", serial, "shell", "getprop service.adb.tcp.port"])
-  const port = stdout.trim()
-  return port !== "" && port !== "0"
+  return Number.parseInt(stdout.trim(), 10) > 0
 }
 
 describe.skipIf(!runWifiTests)("Wi-Fi ADB Tools Integration", () => {
