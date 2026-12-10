@@ -175,12 +175,45 @@ export interface PlaybackSink extends AudioSink {
 const MAX_PLAYBACK_STDERR_BYTES = 4096
 
 /**
- * ffplay's arguments for the raw PCM the server sends. The channel count goes
- * in as a layout: FFmpeg 7+ dropped the raw demuxers' `channels` option, and
- * ffplay 8 then rejects `-ac 2` with "Option not found" and exits at once.
- * `-ch_layout` has been accepted since FFmpeg 5.1. Exported for tests.
+ * The channel options for ffplay's raw PCM input, from what its pcm demuxer
+ * lists in `ffplay -h demuxer=s16le`. FFmpeg 5.1 added `ch_layout`, and
+ * FFmpeg 7 removed `channels`, which `-ac` used to set: ffplay 7+ rejects
+ * `-ac 2` with "Option not found" and exits at once, while ffplay older than
+ * 5.1 (Ubuntu 22.04 ships 4.4) knows only `channels`. Exported for tests.
  */
-export function playbackArgs(): string[] {
+export function channelArgsFromHelp(help: string): string[] {
+  const hasLayout = /^\s*-ch_layout\b/m.test(help)
+  const hasChannels = /^\s*-channels\b/m.test(help)
+  if (!hasLayout && hasChannels) return ["-ac", String(AUDIO_CHANNELS)]
+  return ["-ch_layout", AUDIO_CHANNEL_LAYOUT]
+}
+
+const channelArgsByFfplay = new Map<string, string[]>()
+
+// Asked once per ffplay binary. If ffplay cannot answer, the current option
+// is used: an ffplay too broken to print its help will not play either, and
+// the startup check reports why.
+function playbackChannelArgs(ffplay: string): string[] {
+  const cached = channelArgsByFfplay.get(ffplay)
+  if (cached) return cached
+
+  let help = ""
+  try {
+    help = execFileSync(ffplay, ["-hide_banner", "-h", `demuxer=${AUDIO_SAMPLE_FORMAT}`], {
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+  } catch (err) {
+    console.error(`[audio] Could not read ffplay's demuxer options:`, (err as Error).message)
+  }
+  const args = channelArgsFromHelp(help)
+  channelArgsByFfplay.set(ffplay, args)
+  return args
+}
+
+/** ffplay's arguments for the raw PCM the server sends. Exported for tests. */
+export function playbackArgs(ffplay: string = findFfplay()): string[] {
   return [
     "-hide_banner",
     "-loglevel", "error",
@@ -190,13 +223,14 @@ export function playbackArgs(): string[] {
     "-flags", "low_delay",
     "-f", AUDIO_SAMPLE_FORMAT,
     "-ar", String(AUDIO_SAMPLE_RATE),
-    "-ch_layout", AUDIO_CHANNEL_LAYOUT,
+    ...playbackChannelArgs(ffplay),
     "-i", "pipe:0",
   ]
 }
 
 export function createPlaybackSink(serial: string): PlaybackSink {
-  const proc = spawn(findFfplay(), playbackArgs())
+  const ffplay = findFfplay()
+  const proc = spawn(ffplay, playbackArgs(ffplay))
 
   // A failed spawn (binary vanished between probeBinary and here, EACCES, …)
   // emits "error" and never "exit"; without a listener that exception is
@@ -313,6 +347,37 @@ export async function playbackStartupFailure(
   const stderr = sink.stderr.trim()
   return `ffplay exited right after starting (${describePlaybackExit(exit)})` +
     (stderr ? `: ${stderr}` : "")
+}
+
+/**
+ * Starts ffplay and feeds it the device's audio. The sink is attached before
+ * the startup check: ffplay only opens the host's audio output once it has
+ * read some input, so an idle ffplay would pass the check even with no usable
+ * output. Throws, with nothing left attached or running, if ffplay cannot
+ * start, the audio hub is gone, or ffplay exits within graceMs.
+ */
+export async function startPlayback(serial: string, graceMs: number): Promise<PlaybackSink> {
+  const sink = createPlaybackSink(serial)
+  try {
+    await sink.ready
+  } catch (err) {
+    sink.end()
+    throw new Error(`ffplay failed to start: ${(err as Error).message}`, { cause: err })
+  }
+
+  if (!attachAudioSink(serial, sink)) {
+    sink.end()
+    throw new Error(
+      "The audio stream is not available for this device; the scrcpy audio hub is not running."
+    )
+  }
+
+  const failure = await playbackStartupFailure(sink, graceMs)
+  if (failure) {
+    detachAudioSink(serial, sink.id)
+    throw new Error(failure)
+  }
+  return sink
 }
 
 export interface RecordingSink extends AudioSink {

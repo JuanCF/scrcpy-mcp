@@ -21,13 +21,12 @@ import {
   attachAudioSink,
   detachAudioSink,
   listAudioSinks,
-  createPlaybackSink,
   createRecordingSink,
   createClipSink,
   defaultRecordingPath,
   onAudioHubStopped,
   pcmDurationSeconds,
-  playbackStartupFailure,
+  startPlayback,
   type RecordingSink,
   type PlaybackSink,
   type ClipSink,
@@ -36,9 +35,9 @@ import { probeBinary } from "../utils/ffmpeg.js"
 
 const playbackSinks = new Map<string, PlaybackSink>()
 
-// How long start_audio_stream watches a new ffplay before reporting it as
-// playing. ffplay rejects bad arguments or a missing audio device well within
-// this, and after it the tool has already answered.
+// How long start_audio_stream watches a new ffplay, fed with the device's
+// audio, before reporting it as playing. ffplay rejects bad arguments or a
+// missing audio output well within this; after it the tool has answered.
 const PLAYBACK_STARTUP_GRACE_MS = 500
 const clipSinks = new Map<string, ClipSink>()
 
@@ -564,44 +563,16 @@ export function registerAudioTools(server: McpServer): void {
           }
         }
 
-        const sink = createPlaybackSink(s)
+        let sink: PlaybackSink
         try {
-          await sink.ready
+          sink = await startPlayback(s, PLAYBACK_STARTUP_GRACE_MS)
         } catch (err) {
-          sink.end()
           return {
             content: [{
               type: "text" as const,
               text: JSON.stringify({
                 status: "error",
-                message: `ffplay failed to start: ${(err as Error).message}`,
-              }, null, 2),
-            }],
-            isError: true as const,
-          }
-        }
-        const startupFailure = await playbackStartupFailure(sink, PLAYBACK_STARTUP_GRACE_MS)
-        if (startupFailure) {
-          sink.end()
-          return {
-            content: [{
-              type: "text" as const,
-              text: JSON.stringify({
-                status: "error",
-                message: startupFailure,
-              }, null, 2),
-            }],
-            isError: true as const,
-          }
-        }
-        if (!attachAudioSink(s, sink)) {
-          sink.end()
-          return {
-            content: [{
-              type: "text" as const,
-              text: JSON.stringify({
-                status: "error",
-                message: "The audio stream is not available for this device; the scrcpy audio hub is not running.",
+                message: (err as Error).message,
               }, null, 2),
             }],
             isError: true as const,
