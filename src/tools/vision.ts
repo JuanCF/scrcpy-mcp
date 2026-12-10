@@ -1,7 +1,7 @@
 import { spawn, ChildProcess } from "child_process"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { execAdb, execAdbRaw, resolveSerial } from "../utils/adb.js"
+import { execAdb, execAdbRaw, execAdbShell, resolveSerial } from "../utils/adb.js"
 import { ADB_PATH } from "../utils/constants.js"
 import { getSession, getLatestFrame } from "../utils/scrcpy.js"
 import { describeExit, earlyExit, outputTail, type ProcessExit } from "../utils/process.js"
@@ -50,6 +50,44 @@ export function describeFinishedRecording(serial: string, finished: FinishedReco
   }
   return `Recording on device ${serial} had already ended on its own with an error ` +
     `(${describeExit(finished.exit)})` + (finished.output ? `: ${finished.output}` : "") + "."
+}
+
+/** Single-quote a string for the device shell. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+
+/**
+ * The pattern `pgrep -f` finds the screenrecord process that records to
+ * remotePath by, anchored so it matches nothing else (the shell running pgrep
+ * included). Exported for tests.
+ */
+export function screenrecordPattern(remotePath: string): string {
+  const path = remotePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return `^([^ ]*/)?screenrecord (.* )?${path}$`
+}
+
+// How long screen_record_stop waits for screenrecord to finish writing.
+const SCREEN_RECORD_FINISH_TIMEOUT_MS = 10000
+
+/**
+ * Stop screenrecord on the device with SIGINT and wait for it to exit, which
+ * is when it has finished writing the file. Signalling the local `adb shell`
+ * client does not reach it: when the client goes, the device kills
+ * screenrecord before it writes the file's index, and the file does not play.
+ * Returns whether it exited in time.
+ */
+async function stopScreenrecordOnDevice(serial: string, remotePath: string): Promise<boolean> {
+  const pattern = shellQuote(screenrecordPattern(remotePath))
+  // Not `pkill -f`: toybox's pkill also signals the shell running it.
+  await execAdbShell(serial, `p=$(pgrep -f ${pattern}); [ -n "$p" ] && kill -INT $p; true`)
+  const deadline = Date.now() + SCREEN_RECORD_FINISH_TIMEOUT_MS
+  for (;;) {
+    const state = await execAdbShell(serial, `pgrep -f ${pattern} >/dev/null && echo running || echo done`)
+    if (state === "done") return true
+    if (Date.now() >= deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
 }
 
 // How long screen_record_start watches screenrecord before reporting it as
@@ -273,10 +311,15 @@ export function registerVisionTools(server: McpServer) {
 
       const session = recordingSessions.get(s);
       let collected: FinishedRecording;
+      let finishedWriting = true;
       if (session) {
         session.stopped = true;
         recordingSessions.delete(s);
 
+        finishedWriting = await stopScreenrecordOnDevice(s, session.remotePath).catch((error) => {
+          console.error(`[screen_record_stop ${s}] Could not stop screenrecord on the device: ${(error as Error).message}`)
+          return false
+        });
         session.proc.kill("SIGINT");
 
         await Promise.race([
@@ -306,7 +349,9 @@ export function registerVisionTools(server: McpServer) {
       }
       const { remotePath } = collected;
       const summary = collected.stoppedByStop
-        ? "Recording stopped"
+        ? "Recording stopped" + (finishedWriting
+          ? ""
+          : ` (screenrecord did not finish writing within ${SCREEN_RECORD_FINISH_TIMEOUT_MS / 1000} s, so the file may not play)`)
         : describeFinishedRecording(s, collected).replace(/\.$/, "");
 
       if (pullToHost) {

@@ -93,9 +93,12 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
   // screenrecord's answer depends on the path, like the real one: a missing
   // directory fails at once, anything else records until killed.
   // `adb pull` writes the target, so a pulled recording can be checked.
+  // screen_record_stop's device-side stop (pgrep, kill -INT) succeeds, and
+  // its check then finds screenrecord gone.
   const fakeAdb = [
     "#!/bin/sh",
     'if [ "$3" = pull ]; then case "$5" in *slow-fail*) sleep 3; exit 1;; esac; echo recording > "$5" || exit 1; exit 0; fi',
+    'if [ "$3" = shell ]; then case "$4" in *"pgrep -f"*"echo running"*) echo done; exit 0;; *"pgrep -f"*) exit 0;; esac; fi',
     'for last; do :; done',
     'case "$last" in',
     '  /missing/*) echo "Unable to open \'$last\': No such file or directory" >&2; exit 1;;',
