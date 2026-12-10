@@ -2,6 +2,7 @@ import http from "http"
 import { spawn, execFile } from "child_process"
 import { getLatestFrame, getSession } from "./scrcpy.js"
 import { findFfplay } from "./ffmpeg.js"
+import { describeExit, earlyExit, outputTail } from "./process.js"
 
 // On some X11 servers (notably virtual/VM displays), SDL2 picks a GLX-capable
 // visual for every window it creates regardless of renderer, and that visual
@@ -116,61 +117,98 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
 // consumers (screenshots, MJPEG clients, this window). MJPEG also sidesteps the
 // timestamp-less raw-H.264 problems that made ffplay stall before: each part is
 // a complete JPEG, displayed the moment it arrives.
-export async function startStreamViewer(serial: string, url: string): Promise<boolean> {
+// How long a new viewer is watched before it is reported as open. ffplay that
+// cannot open a window, or cannot read the stream, exits well within this.
+const VIEWER_STARTUP_GRACE_MS = 1000
+
+export interface ViewerResult {
+  opened: boolean
+  /** Why no viewer is open, when opened is false. */
+  reason?: string
+}
+
+/**
+ * Whether there is a display for ffplay's window. On Linux that means an X11
+ * or Wayland session: without one, SDL may still start ffplay on a fallback
+ * driver (the console's KMS, say), where it runs with no window anyone sees,
+ * so an exit check alone would report it as open. An explicit SDL_VIDEODRIVER
+ * is trusted. Exported for tests.
+ */
+export function hasViewerDisplay(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (platform !== "linux") return true
+  return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY || env.SDL_VIDEODRIVER)
+}
+
+export async function startStreamViewer(serial: string, url: string): Promise<ViewerResult> {
   const session = getSession(serial)
-  if (!session) return false
+  if (!session) return { opened: false, reason: "no scrcpy session for this device" }
 
   if (session.viewerProcess && !session.viewerProcess.killed) {
     session.viewerProcess.kill()
   }
   session.viewerProcess = null
 
+  if (!hasViewerDisplay()) {
+    return {
+      opened: false,
+      reason: "no display on this host (DISPLAY and WAYLAND_DISPLAY are unset)",
+    }
+  }
+
   // ffplay uses SDL, which can pick a broken default visual on virtual/VM X11
   // displays; reuse the resolved visual id if we have one.
   const visualId = await resolveX11VisualId()
 
-  return new Promise<boolean>((resolve) => {
-    let settled = false
-
-    const viewer = spawn(findFfplay(), [
-      "-window_title", "scrcpy-mcp",
-      "-loglevel", "error",
-      "-f", "mpjpeg",        // MIME multipart-JPEG demuxer (multipart/x-mixed-replace)
-      "-fflags", "nobuffer", // low latency: don't buffer input
-      "-flags", "low_delay",
-      "-framedrop",          // drop late frames to stay current on a live stream
-      url,
-    ], {
-      stdio: ["ignore", "ignore", "ignore"],
-      env: {
-        ...process.env,
-        ...(visualId ? { SDL_VIDEO_X11_VISUALID: visualId } : {}),
-      },
-    })
-
-    viewer.once("spawn", () => {
-      session.viewerProcess = viewer
-      settled = true
-      resolve(true)
-    })
-
-    viewer.on("error", (err) => {
-      console.error(`[viewer] ffplay error for ${serial}:`, err.message)
-      if (session.viewerProcess === viewer) {
-        session.viewerProcess = null
-      }
-      if (!settled) {
-        settled = true
-        resolve(false)
-      }
-    })
-
-    viewer.on("exit", () => {
-      if (session.viewerProcess === viewer) {
-        session.viewerProcess = null
-      }
-    })
+  const viewer = spawn(findFfplay(), [
+    "-window_title", "scrcpy-mcp",
+    "-loglevel", "error",
+    "-f", "mpjpeg",        // MIME multipart-JPEG demuxer (multipart/x-mixed-replace)
+    "-fflags", "nobuffer", // low latency: don't buffer input
+    "-flags", "low_delay",
+    "-framedrop",          // drop late frames to stay current on a live stream
+    url,
+  ], {
+    stdio: ["ignore", "ignore", "pipe"],
+    env: {
+      ...process.env,
+      ...(visualId ? { SDL_VIDEO_X11_VISUALID: visualId } : {}),
+    },
   })
+  const stderr = outputTail([viewer.stderr])
+
+  const spawned = await new Promise<Error | null>((resolve) => {
+    viewer.once("spawn", () => resolve(null))
+    viewer.once("error", (err) => resolve(err))
+  })
+  viewer.on("error", (err) => {
+    console.error(`[viewer] ffplay error for ${serial}:`, err.message)
+  })
+  if (spawned) {
+    return { opened: false, reason: `ffplay could not be started: ${spawned.message}` }
+  }
+
+  session.viewerProcess = viewer
+  viewer.on("exit", () => {
+    if (session.viewerProcess === viewer) {
+      session.viewerProcess = null
+    }
+  })
+
+  // Spawning is not opening a window: ffplay exits at once when SDL cannot
+  // open a display or the stream cannot be read.
+  const exit = await earlyExit(viewer, VIEWER_STARTUP_GRACE_MS)
+  if (exit) {
+    const output = stderr()
+    return {
+      opened: false,
+      reason: `ffplay exited right after starting (${describeExit(exit)})` +
+        (output ? `: ${output}` : ""),
+    }
+  }
+  return { opened: true }
 }
 
 export function stopMjpegServer(serial: string): boolean {

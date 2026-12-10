@@ -4,6 +4,7 @@ import { z } from "zod"
 import { execAdb, execAdbRaw, resolveSerial } from "../utils/adb.js"
 import { ADB_PATH } from "../utils/constants.js"
 import { getSession, getLatestFrame } from "../utils/scrcpy.js"
+import { describeExit, earlyExit, outputTail } from "../utils/process.js"
 
 interface RecordingSession {
   proc: ChildProcess;
@@ -11,6 +12,10 @@ interface RecordingSession {
 }
 
 const recordingSessions: Map<string, RecordingSession> = new Map();
+
+// How long screen_record_start watches screenrecord before reporting it as
+// recording. A failing screenrecord exits within about half a second.
+const SCREEN_RECORD_STARTUP_GRACE_MS = 1000
 
 export function registerVisionTools(server: McpServer) {
   server.registerTool(
@@ -112,40 +117,58 @@ export function registerVisionTools(server: McpServer) {
       }
       args.push(remotePath);
 
-      return new Promise((resolve) => {
-        const proc = spawn(ADB_PATH, args)
-
-        proc.once("error", (err) => {
-          console.error(`[screenrecord ${s}] Failed to start: ${err.message}`)
-          resolve({
-            content: [
-              {
-                type: "text" as const,
-                text: `Failed to start recording on device ${s}: ${err.message}`,
-              },
-            ],
-            isError: true as const,
-          })
-        })
-
-        proc.once("spawn", () => {
-          recordingSessions.set(s, { proc, remotePath })
-
-          proc.on("close", () => {
-            recordingSessions.delete(s)
-          })
-
-          proc.stderr?.on("data", (data) => {
-            console.error(`[screenrecord ${s}] ${data}`)
-          })
-
-          const message = `Recording started on device ${s}. Will save to ${remotePath}`
-          resolve({
-            content: [{ type: "text" as const, text: message }],
-            structuredContent: { success: true, message, remotePath },
-          })
-        })
+      const proc = spawn(ADB_PATH, args)
+      const output = outputTail([proc.stdout, proc.stderr])
+      proc.stderr?.on("data", (data) => {
+        console.error(`[screenrecord ${s}] ${data}`)
       })
+
+      const spawnError = await new Promise<Error | null>((resolve) => {
+        proc.once("spawn", () => resolve(null))
+        proc.once("error", (err) => resolve(err))
+      })
+      if (spawnError) {
+        console.error(`[screenrecord ${s}] Failed to start: ${spawnError.message}`)
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Failed to start recording on device ${s}: ${spawnError.message}`,
+            },
+          ],
+          isError: true as const,
+        }
+      }
+
+      // adb spawning is not screenrecord recording: it fails within a moment
+      // when it cannot open the output file or the encoder, or the device
+      // denies it (SELinux on some Android 16 builds), and exits non-zero.
+      // A clean exit only means a very short time limit already ran out.
+      const exit = await earlyExit(proc, SCREEN_RECORD_STARTUP_GRACE_MS)
+      if (exit && exit.code !== 0) {
+        const said = output()
+        const message = `screenrecord failed on device ${s} (${describeExit(exit)})` +
+          (said ? `: ${said}` : "")
+        return {
+          content: [{ type: "text" as const, text: message }],
+          isError: true as const,
+        }
+      }
+
+      if (!exit) {
+        recordingSessions.set(s, { proc, remotePath })
+        proc.on("close", () => {
+          if (recordingSessions.get(s)?.proc === proc) recordingSessions.delete(s)
+        })
+      }
+
+      const message = exit
+        ? `Recording on device ${s} already finished (time limit reached). Saved to ${remotePath}`
+        : `Recording started on device ${s}. Will save to ${remotePath}`
+      return {
+        content: [{ type: "text" as const, text: message }],
+        structuredContent: { success: true, message, remotePath },
+      }
     }
   );
 

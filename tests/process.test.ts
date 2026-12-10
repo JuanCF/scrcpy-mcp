@@ -1,0 +1,124 @@
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest"
+import { spawn } from "child_process"
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
+import { describeExit, earlyExit, outputTail } from "../src/utils/process.js"
+import { hasViewerDisplay } from "../src/utils/mjpeg.js"
+
+const node = process.execPath
+
+describe("earlyExit", () => {
+  it("returns how a process exited within the grace period", async () => {
+    const proc = spawn(node, ["-e", "process.exit(3)"])
+    expect(await earlyExit(proc, 5000)).toEqual({ code: 3, signal: null })
+  })
+
+  it("returns null for a process still running after it", async () => {
+    const proc = spawn(node, ["-e", "setTimeout(() => {}, 5000)"])
+    expect(await earlyExit(proc, 200)).toBeNull()
+    proc.kill()
+  })
+
+  it("answers at once for a process that already exited", async () => {
+    const proc = spawn(node, ["-e", ""])
+    await new Promise((resolve) => proc.once("exit", resolve))
+    expect(await earlyExit(proc, 5000)).toEqual({ code: 0, signal: null })
+  })
+})
+
+describe("outputTail", () => {
+  it("keeps the last bytes written to stdout and stderr", async () => {
+    const proc = spawn(node, ["-e", "process.stdout.write('a'.repeat(100)); process.stderr.write('the end')"])
+    const tail = outputTail([proc.stdout, proc.stderr], 20)
+    await new Promise((resolve) => proc.once("close", resolve))
+    expect(tail().length).toBeLessThanOrEqual(20)
+    expect(tail()).toContain("the end")
+  })
+})
+
+describe("describeExit", () => {
+  it("names the exit code or the signal", () => {
+    expect(describeExit({ code: 1, signal: null })).toBe("exit code 1")
+    expect(describeExit({ code: null, signal: "SIGKILL" })).toBe("signal SIGKILL")
+  })
+})
+
+describe("hasViewerDisplay", () => {
+  it("needs an X11 or Wayland session on Linux, or an explicit SDL driver", () => {
+    expect(hasViewerDisplay({}, "linux")).toBe(false)
+    expect(hasViewerDisplay({ DISPLAY: ":0" }, "linux")).toBe(true)
+    expect(hasViewerDisplay({ WAYLAND_DISPLAY: "wayland-0" }, "linux")).toBe(true)
+    expect(hasViewerDisplay({ SDL_VIDEODRIVER: "kmsdrm" }, "linux")).toBe(true)
+  })
+
+  it("assumes a display on macOS and Windows", () => {
+    expect(hasViewerDisplay({}, "darwin")).toBe(true)
+    expect(hasViewerDisplay({}, "win32")).toBe(true)
+  })
+})
+
+describe.skipIf(process.platform === "win32")("screen_record_start", () => {
+  const originalAdb = process.env.ADB_PATH
+  let tmpDir: string
+  type Handler = (args: Record<string, unknown>) => Promise<{
+    content: Array<{ text: string }>
+    isError?: boolean
+    structuredContent?: { success: boolean }
+  }>
+  let handler: Handler
+  let stopHandler: Handler
+
+  // screenrecord's answer depends on the path, like the real one: a missing
+  // directory fails at once, anything else records until killed.
+  const fakeAdb = [
+    "#!/bin/sh",
+    'for last; do :; done',
+    'case "$last" in',
+    '  /missing/*) echo "Unable to open \'$last\': No such file or directory" >&2; exit 1;;',
+    '  *) exec sleep 30;;',
+    "esac",
+  ].join("\n")
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-adb-"))
+    const adb = path.join(tmpDir, "adb")
+    fs.writeFileSync(adb, `${fakeAdb}\n`, { mode: 0o755 })
+    // ADB_PATH is read when constants.ts loads, so load the tools afresh.
+    process.env.ADB_PATH = adb
+    vi.resetModules()
+    const { registerVisionTools } = await import("../src/tools/vision.js")
+    const handlers = new Map<string, Handler>()
+    registerVisionTools({
+      registerTool: (name: string, _config: unknown, fn: Handler) => {
+        handlers.set(name, fn)
+      },
+    } as never)
+    handler = handlers.get("screen_record_start")!
+    stopHandler = handlers.get("screen_record_stop")!
+  })
+
+  afterAll(() => {
+    if (originalAdb === undefined) delete process.env.ADB_PATH
+    else process.env.ADB_PATH = originalAdb
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    vi.resetModules()
+  })
+
+  it("reports screenrecord failing at startup, with what it said", async () => {
+    const result = await handler({ serial: "FAKE", remotePath: "/missing/rec.mp4" })
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toContain("screenrecord failed on device FAKE (exit code 1)")
+    expect(result.content[0].text).toContain("Unable to open")
+  })
+
+  it("reports a recording that keeps running as started", async () => {
+    const result = await handler({ serial: "FAKE2", remotePath: "/sdcard/rec.mp4" })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent?.success).toBe(true)
+    expect(result.content[0].text).toContain("Recording started on device FAKE2")
+
+    const stopped = await stopHandler({ serial: "FAKE2" })
+    expect(stopped.content[0].text).toContain("Recording stopped")
+  })
+})
