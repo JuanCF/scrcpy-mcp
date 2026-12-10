@@ -95,7 +95,7 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
   // `adb pull` writes the target, so a pulled recording can be checked.
   const fakeAdb = [
     "#!/bin/sh",
-    'if [ "$3" = pull ]; then echo recording > "$5" || exit 1; exit 0; fi',
+    'if [ "$3" = pull ]; then case "$5" in *slow-fail*) sleep 3; exit 1;; esac; echo recording > "$5" || exit 1; exit 0; fi',
     'for last; do :; done',
     'case "$last" in',
     '  /missing/*) echo "Unable to open \'$last\': No such file or directory" >&2; exit 1;;',
@@ -238,6 +238,28 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
     expect(retried.structuredContent?.success).toBe(true)
     expect(retried.content[0].text).toContain("had already ended on its own (time limit reached)")
     expect(fs.existsSync(localPath)).toBe(true)
+  })
+
+  it("does not bring back a recording superseded while its pull was failing", async () => {
+    // A ends on its own; its pull is slow and will fail.
+    await handler({ serial: "FAKE11", remotePath: "/limit/a.mp4" })
+    await outlast()
+    const pullA = stopHandler({
+      serial: "FAKE11", pullToHost: true, localPath: path.join(tmpDir, "slow-fail.mp4"),
+    })
+
+    // Meanwhile B starts, is stopped and collected: both maps are empty again.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await handler({ serial: "FAKE11", remotePath: "/sdcard/b.mp4" })
+    const stoppedB = await stopHandler({ serial: "FAKE11" })
+    expect(stoppedB.content[0].text).toContain("File saved on device at /sdcard/b.mp4")
+
+    const failedA = await pullA
+    expect(failedA.isError).toBe(true)
+    expect(failedA.content[0].text).not.toContain("retry the pull")
+
+    const again = await stopHandler({ serial: "FAKE11" })
+    expect(again.content[0].text).toContain("No recording in progress")
   })
 
   it("keeps a recording stopped by hand whose pull failed", async () => {

@@ -9,6 +9,8 @@ import { describeExit, earlyExit, outputTail, type ProcessExit } from "../utils/
 interface RecordingSession {
   proc: ChildProcess;
   remotePath: string;
+  /** The device's recording generation when it started (see recordingGenerations). */
+  generation: number;
   /** Set by screen_record_stop, so a start still in its grace wait can tell. */
   stopped?: boolean;
 }
@@ -25,6 +27,8 @@ export interface FinishedRecording {
   proc?: ChildProcess;
   /** Stopped by screen_record_stop, kept only because pulling it failed. */
   stoppedByStop?: boolean;
+  /** The generation of the recording it came from. */
+  generation?: number;
 }
 
 // screenrecord ends by itself at its time limit (duration, or the device's
@@ -32,6 +36,12 @@ export interface FinishedRecording {
 // simply forgotten: screen_record_stop answered that nothing was recording and
 // could no longer pull the file it had written.
 const finishedRecordings: Map<string, FinishedRecording> = new Map();
+
+// Counts screen_record_start calls per device. A recording whose pull failed
+// is only put back for a retry while its generation is still the latest: a
+// newer recording may have started, ended and been collected during the pull,
+// leaving nothing in either map to show that this one was superseded.
+const recordingGenerations: Map<string, number> = new Map();
 
 /** How a recording that ended on its own is described. Exported for tests. */
 export function describeFinishedRecording(serial: string, finished: FinishedRecording): string {
@@ -150,7 +160,9 @@ export function registerVisionTools(server: McpServer) {
       // Registered at once, before anything is awaited: while it is still
       // starting, a second screen_record_start for the device is refused and
       // screen_record_stop can stop it.
-      const recording: RecordingSession = { proc, remotePath }
+      const generation = (recordingGenerations.get(s) ?? 0) + 1
+      recordingGenerations.set(s, generation)
+      const recording: RecordingSession = { proc, remotePath, generation }
       recordingSessions.set(s, recording)
       // A new recording supersedes one that ended on its own and was never
       // collected.
@@ -164,7 +176,9 @@ export function registerVisionTools(server: McpServer) {
       proc.on("close", (code, signal) => {
         if (recordingSessions.get(s) !== recording) return
         recordingSessions.delete(s)
-        finishedRecordings.set(s, { remotePath, exit: { code, signal }, output: output(), proc })
+        finishedRecordings.set(s, {
+          remotePath, exit: { code, signal }, output: output(), proc, generation,
+        })
       })
       proc.stderr?.on("data", (data) => {
         console.error(`[screenrecord ${s}] ${data}`)
@@ -274,6 +288,7 @@ export function registerVisionTools(server: McpServer) {
           exit: { code: 0, signal: null },
           output: "",
           stoppedByStop: true,
+          generation: session.generation,
         };
       } else {
         const finished = finishedRecordings.get(s);
@@ -306,8 +321,9 @@ export function registerVisionTools(server: McpServer) {
         } catch (error) {
           const err = error as Error;
           // Keep it collectable so the pull can be retried, unless a newer
-          // recording has taken its place meanwhile.
-          const retryable = !recordingSessions.has(s) && !finishedRecordings.has(s);
+          // recording started meanwhile, even one already gone again.
+          const retryable = recordingGenerations.get(s) === collected.generation &&
+            !recordingSessions.has(s) && !finishedRecordings.has(s);
           if (retryable) finishedRecordings.set(s, collected);
           return {
             content: [
