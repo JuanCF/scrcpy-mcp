@@ -37,6 +37,7 @@ import {
   DEVICE_MSG_TYPE_ACK_CLIPBOARD,
   DEVICE_MSG_ACK_CLIPBOARD_SIZE,
   MAX_CLIPBOARD_BYTES,
+  SCRCPY_CLIPBOARD_TEXT_MAX_BYTES,
   CLIPBOARD_COPY_KEY_NONE,
   DEVICE_META_SIZE,
   DEVICE_NAME_OFFSET,
@@ -220,6 +221,16 @@ let clipboardSequence = BigInt(0)
 function getNextClipboardSequence(): bigint {
   clipboardSequence = clipboardSequence + BigInt(1)
   return clipboardSequence
+}
+
+/**
+ * Whether clipboard text from the scrcpy server may have been cut at its size
+ * limit. The server truncates to SCRCPY_CLIPBOARD_TEXT_MAX_BYTES, backing off
+ * up to 3 bytes to a character boundary, and says nothing: text that long may
+ * be complete, or the start of something longer. Exported for tests.
+ */
+export function clipboardMayBeTruncated(text: string): boolean {
+  return Buffer.byteLength(text, "utf8") >= SCRCPY_CLIPBOARD_TEXT_MAX_BYTES - 3
 }
 
 export async function getClipboardViaScrcpy(
