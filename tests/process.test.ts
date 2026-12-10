@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest"
 import { spawn } from "child_process"
+import { PassThrough } from "stream"
 import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
@@ -34,6 +35,26 @@ describe("outputTail", () => {
     await new Promise((resolve) => proc.once("close", resolve))
     expect(tail().length).toBeLessThanOrEqual(20)
     expect(tail()).toContain("the end")
+  })
+})
+
+describe("outputTail decoding", () => {
+  it("keeps a character split across chunks of one stream while another writes", () => {
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    const tail = outputTail([stdout, stderr])
+    // "é" is C3 A9 in UTF-8; stdout writes between its two bytes.
+    stderr.write(Buffer.from([0xc3]))
+    stdout.write("O")
+    stderr.write(Buffer.from([0xa9]))
+    expect(tail()).toBe("Oé")
+  })
+
+  it("keeps only the last characters", () => {
+    const stream = new PassThrough()
+    const tail = outputTail([stream], 5)
+    stream.write("0123456789")
+    expect(tail()).toBe("56789")
   })
 })
 
@@ -120,5 +141,27 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
 
     const stopped = await stopHandler({ serial: "FAKE2" })
     expect(stopped.content[0].text).toContain("Recording stopped")
+  })
+
+  it("refuses a second start while the first is still starting", async () => {
+    const first = handler({ serial: "FAKE3", remotePath: "/sdcard/a.mp4" })
+    const second = await handler({ serial: "FAKE3", remotePath: "/sdcard/b.mp4" })
+    expect(second.structuredContent?.success).toBe(false)
+    expect(second.content[0].text).toContain("already in progress")
+
+    expect((await first).structuredContent?.success).toBe(true)
+    await stopHandler({ serial: "FAKE3" })
+  })
+
+  it("lets screen_record_stop stop a recording that is still starting", async () => {
+    const start = handler({ serial: "FAKE4", remotePath: "/sdcard/c.mp4" })
+    // Within the startup wait: before the fix, stop found nothing to stop.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const stopped = await stopHandler({ serial: "FAKE4" })
+    expect(stopped.content[0].text).toContain("Recording stopped")
+
+    const started = await start
+    expect(started.structuredContent?.success).toBe(false)
+    expect(started.content[0].text).toContain("stopped by screen_record_stop while it was starting")
   })
 })

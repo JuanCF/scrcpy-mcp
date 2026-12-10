@@ -1,5 +1,6 @@
 import { ChildProcess } from "child_process"
 import { Readable } from "stream"
+import { StringDecoder } from "string_decoder"
 
 export interface ProcessExit {
   code: number | null
@@ -35,20 +36,31 @@ export function describeExit(exit: ProcessExit): string {
 }
 
 /**
- * Keeps the last maxBytes written to the given streams and returns a getter
- * for them. The streams are drained as they fill, so a chatty child never
+ * Keeps the last maxChars of text written to the given streams and returns a
+ * getter for it. Each stream has its own UTF-8 decoder, so a character split
+ * across two chunks of one stream survives even when the other stream writes
+ * in between. The streams are drained as they fill, so a chatty child never
  * blocks on a full pipe.
  */
 export function outputTail(
   streams: Array<Readable | null | undefined>,
-  maxBytes = 4096
+  maxChars = 4096
 ): () => string {
-  let tail = Buffer.alloc(0)
-  for (const stream of streams) {
-    stream?.on("data", (chunk: Buffer) => {
-      tail = Buffer.concat([tail, chunk])
-      if (tail.length > maxBytes) tail = tail.subarray(tail.length - maxBytes)
-    })
+  let tail = ""
+  const append = (text: string) => {
+    if (!text) return
+    tail += text
+    if (tail.length > maxChars) {
+      tail = tail.slice(tail.length - maxChars)
+      // Do not start on the second half of a surrogate pair.
+      if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1)
+    }
   }
-  return () => tail.toString("utf8").trim()
+  for (const stream of streams) {
+    if (!stream) continue
+    const decoder = new StringDecoder("utf8")
+    stream.on("data", (chunk: Buffer) => append(decoder.write(chunk)))
+    stream.on("end", () => append(decoder.end()))
+  }
+  return () => tail.trim()
 }

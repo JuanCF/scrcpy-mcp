@@ -9,6 +9,8 @@ import { describeExit, earlyExit, outputTail } from "../utils/process.js"
 interface RecordingSession {
   proc: ChildProcess;
   remotePath: string;
+  /** Set by screen_record_stop, so a start still in its grace wait can tell. */
+  stopped?: boolean;
 }
 
 const recordingSessions: Map<string, RecordingSession> = new Map();
@@ -118,6 +120,15 @@ export function registerVisionTools(server: McpServer) {
       args.push(remotePath);
 
       const proc = spawn(ADB_PATH, args)
+      // Registered at once, before anything is awaited: while it is still
+      // starting, a second screen_record_start for the device is refused and
+      // screen_record_stop can stop it.
+      const recording: RecordingSession = { proc, remotePath }
+      recordingSessions.set(s, recording)
+      const forget = () => {
+        if (recordingSessions.get(s) === recording) recordingSessions.delete(s)
+      }
+      proc.on("close", forget)
       const output = outputTail([proc.stdout, proc.stderr])
       proc.stderr?.on("data", (data) => {
         console.error(`[screenrecord ${s}] ${data}`)
@@ -128,6 +139,7 @@ export function registerVisionTools(server: McpServer) {
         proc.once("error", (err) => resolve(err))
       })
       if (spawnError) {
+        forget()
         console.error(`[screenrecord ${s}] Failed to start: ${spawnError.message}`)
         return {
           content: [
@@ -145,7 +157,15 @@ export function registerVisionTools(server: McpServer) {
       // denies it (SELinux on some Android 16 builds), and exits non-zero.
       // A clean exit only means a very short time limit already ran out.
       const exit = await earlyExit(proc, SCREEN_RECORD_STARTUP_GRACE_MS)
+      if (recording.stopped) {
+        const message = `Recording on device ${s} was stopped by screen_record_stop while it was starting. Whatever it recorded is at ${remotePath}`
+        return {
+          content: [{ type: "text" as const, text: message }],
+          structuredContent: { success: false, message, remotePath },
+        }
+      }
       if (exit && exit.code !== 0) {
+        forget()
         const said = output()
         const message = `screenrecord failed on device ${s} (${describeExit(exit)})` +
           (said ? `: ${said}` : "")
@@ -155,12 +175,7 @@ export function registerVisionTools(server: McpServer) {
         }
       }
 
-      if (!exit) {
-        recordingSessions.set(s, { proc, remotePath })
-        proc.on("close", () => {
-          if (recordingSessions.get(s)?.proc === proc) recordingSessions.delete(s)
-        })
-      }
+      if (exit) forget()
 
       const message = exit
         ? `Recording on device ${s} already finished (time limit reached). Saved to ${remotePath}`
@@ -214,6 +229,7 @@ export function registerVisionTools(server: McpServer) {
       }
 
       const { proc, remotePath } = session;
+      session.stopped = true;
       recordingSessions.delete(s);
 
       proc.kill("SIGINT");
