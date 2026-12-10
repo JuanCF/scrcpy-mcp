@@ -314,6 +314,9 @@ export function registerDeviceTools(server: McpServer) {
       },
     },
     async ({ port, serial }) => {
+      // Outside the try, so a failure after the session was stopped still
+      // reports that it was.
+      let sessionStopped = false;
       try {
         const s = await resolveSerial(serial);
 
@@ -327,10 +330,10 @@ export function registerDeviceTools(server: McpServer) {
 
         // The restart would cut the session off; stopping it first restores the
         // settings it changed and frees its port forwarding.
-        const sessionStopped = getSession(s) !== undefined;
-        if (sessionStopped) {
+        if (getSession(s) !== undefined) {
           await stopSession(s);
           stopMjpegServer(s);
+          sessionStopped = true;
         }
 
         await execAdb(["-s", s, "tcpip", String(port)], 10000);
@@ -350,7 +353,12 @@ export function registerDeviceTools(server: McpServer) {
         return actionOk(message, { address, sessionStopped });
       } catch (error) {
         const err = error as Error;
-        return toolError(`Failed to connect via WiFi: ${err.message}`);
+        if (!sessionStopped) return toolError(`Failed to connect via WiFi: ${err.message}`);
+        return toolError(
+          `Failed to connect via WiFi: ${err.message}. The scrcpy session was stopped before ` +
+            "the switch; start it again with start_session.",
+          { sessionStopped }
+        );
       }
     }
   );

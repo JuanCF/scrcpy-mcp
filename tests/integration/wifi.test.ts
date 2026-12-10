@@ -4,9 +4,17 @@ import { connectClient, disconnectClient, callTool, parseResult } from "./mcp-cl
 
 const runWifiTests = process.env.TEST_WIFI === "1"
 
+/** Whether adbd on the device listens on TCP, as `adb tcpip` makes it. */
+async function adbdOnTcp(serial: string): Promise<boolean> {
+  const { stdout } = await execAdb(["-s", serial, "shell", "getprop service.adb.tcp.port"])
+  const port = stdout.trim()
+  return port !== "" && port !== "0"
+}
+
 describe.skipIf(!runWifiTests)("Wi-Fi ADB Tools Integration", () => {
   let deviceSerial: string | null = null
   let wifiAddress: string | null = null
+  let onTcpBefore = false
 
   beforeAll(async () => {
     await connectClient()
@@ -15,6 +23,7 @@ describe.skipIf(!runWifiTests)("Wi-Fi ADB Tools Integration", () => {
       devices: Array<{ serial: string }>
     }
     deviceSerial = parsed.devices[0]?.serial ?? null
+    if (deviceSerial) onTcpBefore = await adbdOnTcp(deviceSerial)
   }, 30000)
 
   afterAll(async () => {
@@ -27,12 +36,17 @@ describe.skipIf(!runWifiTests)("Wi-Fi ADB Tools Integration", () => {
     }
     // disconnect_wifi only drops the host-side TCP connection; connect_wifi ran
     // `adb tcpip`, which leaves adbd on the device listening indefinitely, so
-    // put it back on USB-only transport. Gated on connect_wifi having actually
-    // succeeded: `adb usb` restarts adbd, and on some devices it returns
-    // unauthorized until someone accepts the USB-debugging dialog on the phone.
-    // That is an acceptable cost to undo a transport switch we caused, but not
-    // one to pay on every run of the suite.
-    if (wifiAddress && deviceSerial) {
+    // put it back on USB-only transport. Gated on the test having made that
+    // switch, which connect_wifi can do and still fail: `adb usb` restarts
+    // adbd, and on some devices it returns unauthorized until someone accepts
+    // the USB-debugging dialog on the phone. That is an acceptable cost to undo
+    // a transport switch we caused, but not one to pay on every run of the
+    // suite, nor for a device that listened on TCP before the test.
+    let switchedToTcp = false
+    if (deviceSerial && !onTcpBefore) {
+      switchedToTcp = await adbdOnTcp(deviceSerial).catch(() => false)
+    }
+    if (switchedToTcp && deviceSerial) {
       try {
         await execAdb(["-s", deviceSerial, "usb"])
         // Without this, the global teardown that runs next can find no device
