@@ -1008,6 +1008,35 @@ function generateScid(): number {
   return Math.floor(Math.random() * 0x7FFFFFFF) + 1
 }
 
+function scidOption(scid: number): string {
+  return `scid=${scid.toString(16).padStart(8, "0")}`
+}
+
+/**
+ * The shell command that kills one session's scrcpy server. The server's
+ * command line is `app_process / com.genymobile.scrcpy.Server <version>
+ * scid=…` or, through the launcher, `app_process / ScrcpyMcpLauncher scid=…`,
+ * so the session id is what both have in common, and what tells this
+ * session's server from any other scrcpy on the device. It never matches
+ * scrcpy's cleanup process, whose arguments are only the settings to restore.
+ *
+ * The last character goes in a bracket expression so the pattern does not
+ * match the shell running pkill, whose own command line holds the pattern.
+ * Exported for tests.
+ */
+export function serverKillCommand(scid: number): string {
+  const option = scidOption(scid)
+  return `pkill -f '${option.slice(0, -1)}[${option.slice(-1)}]'`
+}
+
+async function killServer(serial: string, scid: number): Promise<void> {
+  try {
+    await execAdbShell(serial, serverKillCommand(scid))
+  } catch {
+    // pkill exits non-zero when no process matched: the server already ended.
+  }
+}
+
 function getSocketName(scid: number): string {
   if (scid === -1) {
     return "scrcpy"
@@ -1083,6 +1112,9 @@ export function buildServerArgs(
     "app_process",
     "/",
     SCRCPY_LAUNCHER_CLASS,
+    // Ignored by the launcher. It puts the session id on the command line, as
+    // the direct start does, so killServer can find this session's server.
+    scidOption(scid),
   ]
 }
 
@@ -1110,7 +1142,7 @@ function buildServerOptions(
 
   const args = [
     version,
-    `scid=${scid.toString(16).padStart(8, "0")}`,
+    scidOption(scid),
     `log_level=verbose`,
     `max_size=${maxSize}`,
     `max_fps=${maxFps}`,
@@ -1751,17 +1783,19 @@ interface LaunchedServer {
 
 class LaunchError extends Error {
   readonly launch: ServerLaunch
-  readonly server: ScrcpyServerProcess
+  // Whether the launcher never got the server running (launcherFailedToStart),
+  // judged before killServer: a killed server would look the same.
+  readonly launcherFailed: boolean
 
   constructor(
     message: string,
     launch: ServerLaunch,
-    server: ScrcpyServerProcess,
+    launcherFailed: boolean,
     options?: ErrorOptions
   ) {
     super(message, options)
     this.launch = launch
-    this.server = server
+    this.launcherFailed = launcherFailed
   }
 }
 
@@ -1815,22 +1849,23 @@ async function launchAndConnect(
   }
 
   if (!socket) {
-    try {
-      await execAdbShell(s, `pkill -f scrcpy-server`)
-    } catch {
-      // Ignore if process doesn't exist
-    }
+    // Describe the failure before killing the server. Once killed, a server
+    // that was still waiting would read as one that died on its own: the
+    // message would report an exit instead of the timeout, and startSession
+    // would retry without the launcher for nothing.
+    const failure = new LaunchError(
+      formatConnectFailure(port, connectTimeout, serverProcess, launch),
+      launch,
+      launch === "launcher" && launcherFailedToStart(serverProcess),
+      { cause: lastError }
+    )
+    await killServer(s, scid)
     try {
       await removePortForwarding(s, port)
     } catch {
       // Ignore if forwarding doesn't exist
     }
-    throw new LaunchError(
-      formatConnectFailure(port, connectTimeout, serverProcess, launch),
-      launch,
-      serverProcess,
-      { cause: lastError }
-    )
+    throw failure
   }
 
   return { port, scid, serverProcess, socket, launch }
@@ -1865,8 +1900,7 @@ export async function startSession(
   try {
     launched = await launchAndConnect(s, serverPath, options, useLauncher ? "launcher" : "direct")
   } catch (err) {
-    if (!(err instanceof LaunchError && err.launch === "launcher" &&
-        launcherFailedToStart(err.server))) {
+    if (!(err instanceof LaunchError && err.launcherFailed)) {
       throw err
     }
     console.error(
@@ -2124,11 +2158,7 @@ export async function startSession(
     socket.destroy()
     audioSocket?.destroy()
     stopAudioHub(s)
-    try {
-      await execAdbShell(s, `pkill -f scrcpy-server`)
-    } catch {
-      // Ignore if process doesn't exist
-    }
+    await killServer(s, scid)
     await removePortForwarding(s, port)
     throw err
   }
@@ -2195,11 +2225,7 @@ export async function stopSession(serial: string): Promise<void> {
   }
   session.viewerProcess = null
 
-  try {
-    await execAdbShell(s, `pkill -f scrcpy-server`)
-  } catch {
-    // Ignore if process doesn't exist
-  }
+  await killServer(s, session.scid)
 
   await removePortForwarding(s, SCRCPY_SERVER_PORT)
 
