@@ -110,6 +110,15 @@ export const MAX_JPEG_BUFFER_SIZE = 10 * 1024 * 1024
 export const MAX_CLIPBOARD_BYTES = 1024 * 1024
 
 /**
+ * The most clipboard text the scrcpy server sends in one message: its device
+ * messages are capped at 256 KiB, minus the type byte and the 4-byte length
+ * (DeviceMessageWriter.CLIPBOARD_TEXT_MAX_LENGTH, the same in 3.3.4, 4.1 and
+ * 5.0.1). Longer text is cut without any signal, backing off up to 3 bytes so
+ * no UTF-8 character is split.
+ */
+export const SCRCPY_CLIPBOARD_TEXT_MAX_BYTES = (1 << 18) - 5
+
+/**
  * Clipboard Copy Keys
  *
  * Used with GET_CLIPBOARD to optionally trigger a copy or cut before reading.

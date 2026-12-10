@@ -4,6 +4,8 @@ import {
   parcelException,
   formatParcelException,
 } from "../src/tools/clipboard.js"
+import { clipboardMayBeTruncated } from "../src/utils/scrcpy.js"
+import { SCRCPY_CLIPBOARD_TEXT_MAX_BYTES } from "../src/utils/constants.js"
 
 // Verbatim output of `service call clipboard 2` on a Samsung SM-S918B
 // (Android 16 / API 36) with a scrcpy session active and the clipboard set:
@@ -86,5 +88,33 @@ describe("a permitted read", () => {
     clipData.writeInt32LE(-1, 8) // ClipDescription label: null CharSequence
 
     expect(parcelException(clipData)).toBeNull()
+  })
+})
+
+describe("clipboardMayBeTruncated", () => {
+  // The scrcpy server's cap on clipboard text: 256 KiB minus a 5-byte header.
+  const cap = SCRCPY_CLIPBOARD_TEXT_MAX_BYTES
+
+  it("uses the scrcpy server's limit", () => {
+    expect(cap).toBe(262139)
+  })
+
+  it("treats text below the limit as complete", () => {
+    expect(clipboardMayBeTruncated("hello")).toBe(false)
+    expect(clipboardMayBeTruncated("a".repeat(cap - 4))).toBe(false)
+  })
+
+  it("flags text the server may have cut, up to 3 bytes short of the limit", () => {
+    // The server backs off to a character boundary, so a cut text can be up
+    // to 3 bytes shorter than the limit.
+    expect(clipboardMayBeTruncated("a".repeat(cap - 3))).toBe(true)
+    expect(clipboardMayBeTruncated("a".repeat(cap))).toBe(true)
+  })
+
+  it("counts UTF-8 bytes, not characters", () => {
+    // "é" is 2 bytes: (cap - 3) / 2 characters reach the limit in bytes.
+    const multibyte = "é".repeat(Math.ceil((cap - 3) / 2))
+    expect(multibyte.length).toBeLessThan(cap - 3)
+    expect(clipboardMayBeTruncated(multibyte)).toBe(true)
   })
 })

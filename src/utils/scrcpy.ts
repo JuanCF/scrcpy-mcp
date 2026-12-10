@@ -37,6 +37,7 @@ import {
   DEVICE_MSG_TYPE_ACK_CLIPBOARD,
   DEVICE_MSG_ACK_CLIPBOARD_SIZE,
   MAX_CLIPBOARD_BYTES,
+  SCRCPY_CLIPBOARD_TEXT_MAX_BYTES,
   CLIPBOARD_COPY_KEY_NONE,
   DEVICE_META_SIZE,
   DEVICE_NAME_OFFSET,
@@ -220,6 +221,16 @@ let clipboardSequence = BigInt(0)
 function getNextClipboardSequence(): bigint {
   clipboardSequence = clipboardSequence + BigInt(1)
   return clipboardSequence
+}
+
+/**
+ * Whether clipboard text from the scrcpy server may have been cut at its size
+ * limit. The server truncates to SCRCPY_CLIPBOARD_TEXT_MAX_BYTES, backing off
+ * up to 3 bytes to a character boundary, and says nothing: text that long may
+ * be complete, or the start of something longer. Exported for tests.
+ */
+export function clipboardMayBeTruncated(text: string): boolean {
+  return Buffer.byteLength(text, "utf8") >= SCRCPY_CLIPBOARD_TEXT_MAX_BYTES - 3
 }
 
 export async function getClipboardViaScrcpy(
@@ -1153,7 +1164,12 @@ function buildServerOptions(
     "video=true",
     "cleanup=true",
     "power_off_on_close=false",
-    "clipboard_autosync=true",
+    // Off, so the server answers GET_CLIPBOARD with the device clipboard. With
+    // autosync on, it never answers that request and only reports a clipboard
+    // when it changes, so clipboard_get returned text only when such a change
+    // happened to arrive while it waited (right after clipboard_set) and
+    // otherwise timed out. Nothing here uses the automatic sync itself.
+    "clipboard_autosync=false",
     "downsize_on_error=false",
     "send_device_meta=true",
     "send_frame_meta=false",

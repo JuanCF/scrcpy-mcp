@@ -596,7 +596,7 @@ start_session():
   3. Set up port forwarding: adb forward tcp:<port> localabstract:scrcpy
   4. Start server on device: adb shell CLASSPATH=/data/local/tmp/scrcpy-server.jar \
        app_process / com.genymobile.scrcpy.Server <version> \
-       tunnel_forward=true control=true audio=false clipboard_autosync=true \
+       tunnel_forward=true control=true audio=false clipboard_autosync=false \
        max_size=1024 max_fps=30
   5. Connect to the forwarded TCP port from Node.js
   6. Receive device metadata (device name, encoder frame size)

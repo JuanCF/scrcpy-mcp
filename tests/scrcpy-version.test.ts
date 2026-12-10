@@ -166,6 +166,16 @@ describe("buildServerArgs", () => {
     }
   })
 
+  it.each(["3.3.4", "4.1", "5.0.1"])(
+    "turns clipboard autosync off so GET_CLIPBOARD is answered (%s)",
+    (version) => {
+      // With autosync on, the server never replies to GET_CLIPBOARD.
+      const args = buildServerArgs("SERIAL", 0x1234, version)
+      expect(args).toContain("clipboard_autosync=false")
+      expect(args).not.toContain("clipboard_autosync=true")
+    }
+  )
+
   it("omits the screen-awake options unless they are asked for", () => {
     const args = buildServerArgs("SERIAL", 0x1234, "3.3.4")
     expect(args.some((arg) => arg.startsWith("stay_awake="))).toBe(false)

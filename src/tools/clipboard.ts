@@ -4,6 +4,7 @@ import { execAdb, execAdbShell, resolveSerial, getDeviceProperty } from "../util
 import {
   hasActiveSession,
   getClipboardViaScrcpy,
+  clipboardMayBeTruncated,
   setClipboardViaScrcpy,
 } from "../utils/scrcpy.js"
 
@@ -203,6 +204,8 @@ export function registerClipboardTools(server: McpServer): void {
       outputSchema: {
         content: z.string().describe("Current clipboard text on the device"),
         source: z.string().describe("Mechanism used to read the clipboard (scrcpy or adb)"),
+        truncated: z.boolean().optional().describe("True when the text reached scrcpy's size limit (about 256 KB) and may be only the start of the clipboard"),
+        note: z.string().optional().describe("Explanation when truncated is true"),
       },
       annotations: {
         title: "Get Clipboard",
@@ -218,9 +221,20 @@ export function registerClipboardTools(server: McpServer): void {
           try {
             const content = await getClipboardViaScrcpy(s)
             if (content !== null) {
+              // The server cuts long text at its message limit without saying
+              // so; at that length the text may be only the start of the
+              // clipboard, so it is not passed off as the whole of it.
+              const structured = clipboardMayBeTruncated(content)
+                ? {
+                  content,
+                  source: "scrcpy",
+                  truncated: true,
+                  note: "The clipboard text reached the scrcpy server's limit of about 256 KB per message, so it may be only the start of a longer clipboard.",
+                }
+                : { content, source: "scrcpy" }
               return {
-                content: [{ type: "text", text: JSON.stringify({ content, source: "scrcpy" }) }],
-                structuredContent: { content, source: "scrcpy" },
+                content: [{ type: "text", text: JSON.stringify(structured) }],
+                structuredContent: structured,
               }
             }
             console.error("[clipboard_get] scrcpy returned null, trying ADB fallback")
