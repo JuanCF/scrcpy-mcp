@@ -527,9 +527,14 @@ function startVideoStream(
   })
 
   ffmpeg.on("exit", (code: number | null) => {
-    session.videoProcess = null
+    // stopSession detaches the decoder before stopping it; its exit (an error
+    // code, since closing the input cuts the stream short) is then expected.
+    const stoppedOnPurpose = session.videoProcess !== ffmpeg
+    if (!stoppedOnPurpose) session.videoProcess = null
     if (code !== 0 && code !== null) {
-      console.error(`[scrcpy] ffmpeg exited with code ${code} for ${session.serial}`)
+      if (!stoppedOnPurpose) {
+        console.error(`[scrcpy] ffmpeg exited with code ${code} for ${session.serial}`)
+      }
       session.frameBuffer = null
       if (!firstFrameReceived) {
         firstFrameReceived = true
@@ -546,6 +551,10 @@ function startVideoStream(
 
   videoSocket.on("close", () => {
     session.videoSocket = null
+    // No more stream is coming (the server died or the device went away).
+    // End the decoder's input so it exits now rather than waiting forever on
+    // a pipe nobody writes to.
+    if (ffmpeg.stdin && !ffmpeg.stdin.destroyed) ffmpeg.stdin.end()
   })
 
   // Runs on every chunk whether or not ffmpeg is alive: input keeps working
@@ -2104,7 +2113,11 @@ export async function startSession(
     return currentSession
   } catch (err) {
     if (session) {
-      session.videoProcess?.kill()
+      if (session.videoProcess) {
+        const decoder = session.videoProcess
+        session.videoProcess = null
+        stopDecoder(decoder)
+      }
       session.controlSocket?.destroy()
       sessions.delete(s)
     }
@@ -2119,6 +2132,31 @@ export async function startSession(
     await removePortForwarding(s, port)
     throw err
   }
+}
+
+const DECODER_STOP_GRACE_MS = 2000
+
+/**
+ * Stops a video decoder. ffmpeg only acts on SIGTERM between reads, and a
+ * decoder whose stream has stopped is blocked in a read that never returns:
+ * kill() alone left it running for as long as the MCP server lived, one per
+ * stopped session. Closing its input gives it end of stream, which it exits
+ * on at once; SIGKILL covers one that still has not exited after graceMs.
+ */
+export function stopDecoder(proc: ChildProcess, graceMs = DECODER_STOP_GRACE_MS): void {
+  if (proc.exitCode !== null || proc.signalCode !== null) return
+
+  const timer = setTimeout(() => {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      console.error(`[scrcpy] ffmpeg did not exit within ${graceMs}ms, killing it`)
+      proc.kill("SIGKILL")
+    }
+  }, graceMs)
+  timer.unref()
+  proc.once("exit", () => clearTimeout(timer))
+
+  proc.stdin?.destroy()
+  proc.kill()
 }
 
 export async function stopSession(serial: string): Promise<void> {
@@ -2145,8 +2183,9 @@ export async function stopSession(serial: string): Promise<void> {
   }
 
   if (session.videoProcess) {
-    session.videoProcess.kill()
+    const decoder = session.videoProcess
     session.videoProcess = null
+    stopDecoder(decoder)
   }
 
   stopAudioHub(s)
