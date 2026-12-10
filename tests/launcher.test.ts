@@ -4,6 +4,7 @@ import * as os from "os"
 import * as path from "path"
 import {
   buildServerArgs,
+  serverKillCommand,
   formatConnectFailure,
   formatServerExitAfterConnect,
   launcherFailedToStart,
@@ -53,7 +54,10 @@ describe("buildServerArgs through the launcher", () => {
       const direct = buildServerArgs("SERIAL", 0x1234, version, options, "direct")
       const launched = buildServerArgs("SERIAL", 0x1234, version, options, "launcher")
 
-      expect(commandLine(launched)).toEqual(["app_process", "/", SCRCPY_LAUNCHER_CLASS])
+      // The launcher ignores its arguments; scid is only there for killServer.
+      expect(commandLine(launched)).toEqual([
+        "app_process", "/", SCRCPY_LAUNCHER_CLASS, "scid=00001234",
+      ])
       // Some Samsung firmwares abort past ~140 bytes of command line.
       expect(commandLine(launched).join(" ").length).toBeLessThan(64)
 
@@ -209,5 +213,44 @@ describe("withLauncherJar", () => {
     const first = await withLauncherJar(async (jarPath) => jarPath)
     const second = await withLauncherJar(async (jarPath) => jarPath)
     expect(path.dirname(second)).not.toBe(path.dirname(first))
+  })
+})
+
+describe("serverKillCommand", () => {
+  // What the scrcpy processes' command lines look like on the device.
+  const directServer = "app_process / com.genymobile.scrcpy.Server 3.3.4 scid=00001234 log_level=verbose"
+  const launchedServer = "app_process / ScrcpyMcpLauncher scid=00001234"
+  const otherSession = "app_process / ScrcpyMcpLauncher scid=00005678"
+  const cleanUp = "app_process / com.genymobile.scrcpy.CleanUp 0 -1 false false -1 -1"
+
+  function pattern(command: string): RegExp {
+    const match = command.match(/^pkill -f '(.+)'$/)
+    if (!match) throw new Error(`not a pkill -f command: ${command}`)
+    return new RegExp(match[1])
+  }
+
+  it("matches the session's server however it was started", () => {
+    const kill = pattern(serverKillCommand(0x1234))
+    expect(kill.test(directServer)).toBe(true)
+    expect(kill.test(launchedServer)).toBe(true)
+  })
+
+  it("leaves other sessions and scrcpy's cleanup process alone", () => {
+    const kill = pattern(serverKillCommand(0x1234))
+    expect(kill.test(otherSession)).toBe(false)
+    expect(kill.test(cleanUp)).toBe(false)
+  })
+
+  it("does not match the shell that runs it", () => {
+    const command = serverKillCommand(0x1234)
+    expect(pattern(command).test(`/system/bin/sh -c ${command}`)).toBe(false)
+  })
+
+  it("uses the same scid the server is started with", () => {
+    for (const launch of ["direct", "launcher"] as const) {
+      const args = buildServerArgs("SERIAL", 0x7fffffff, "3.3.4", {}, launch)
+      const kill = pattern(serverKillCommand(0x7fffffff))
+      expect(kill.test(commandLine(args).join(" "))).toBe(true)
+    }
   })
 })
