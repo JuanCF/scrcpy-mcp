@@ -1,4 +1,3 @@
-import { createHash } from "crypto"
 import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
@@ -21,25 +20,25 @@ export function launcherEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.SCRCPY_MCP_LAUNCHER !== "0"
 }
 
-let hostJarPath: string | null = null
-
-// adb push needs a file, so the embedded jar is written once per content to the
-// host's temp directory. The content hash in the name keeps a stale copy from
-// an older scrcpy-mcp from being pushed.
-function writeHostJar(): string {
-  if (hostJarPath && fs.existsSync(hostJarPath)) return hostJarPath
-
-  const jar = Buffer.from(LAUNCHER_JAR_BASE64, "base64")
-  const hash = createHash("sha256").update(jar).digest("hex").slice(0, 12)
-  const target = path.join(os.tmpdir(), `scrcpy-mcp-launcher-${hash}.jar`)
-  const existing = fs.existsSync(target) ? fs.readFileSync(target) : null
-  if (!existing || !existing.equals(jar)) {
-    const partial = `${target}.${process.pid}.tmp`
-    fs.writeFileSync(partial, jar)
-    fs.renameSync(partial, target)
+/**
+ * Writes the embedded jar to a file for adb push and hands its path to use,
+ * then removes it.
+ *
+ * The file goes in a directory of its own made with mkdtemp, which only this
+ * user can open: in a shared temp directory under a predictable name, another
+ * account could create the file first and swap its bytes later, and the device
+ * would run their jar. It is removed as soon as use settles, so nothing is left
+ * behind however the MCP server ends. Exported for tests.
+ */
+export async function withLauncherJar<T>(use: (jarPath: string) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-launcher-"))
+  try {
+    const jarPath = path.join(dir, "scrcpy-mcp-launcher.jar")
+    fs.writeFileSync(jarPath, Buffer.from(LAUNCHER_JAR_BASE64, "base64"), { mode: 0o600, flag: "wx" })
+    return await use(jarPath)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
-  hostJarPath = target
-  return target
 }
 
 /**
@@ -48,7 +47,9 @@ function writeHostJar(): string {
  */
 export async function pushLauncher(serial: string): Promise<boolean> {
   try {
-    await execAdb(["-s", serial, "push", writeHostJar(), SCRCPY_LAUNCHER_PATH_LOCAL], 30000)
+    await withLauncherJar((jarPath) =>
+      execAdb(["-s", serial, "push", jarPath, SCRCPY_LAUNCHER_PATH_LOCAL], 30000)
+    )
     return true
   } catch (err) {
     console.error(

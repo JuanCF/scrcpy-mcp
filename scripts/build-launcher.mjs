@@ -15,15 +15,33 @@ const OUTPUT = "src/utils/launcher-jar.ts"
 // The scrcpy server itself supports Android 5.0 (API 21) and up.
 const MIN_API = "21"
 
+// The build tools ship d8 as a shell script, and as d8.bat on Windows.
+const IS_WINDOWS = process.platform === "win32"
+const D8_NAME = IS_WINDOWS ? "d8.bat" : "d8"
+
 function findD8() {
   const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT
   if (!sdk) throw new Error("Set ANDROID_HOME (or ANDROID_SDK_ROOT) to the Android SDK")
   const buildTools = join(sdk, "build-tools")
   const versions = readdirSync(buildTools)
-    .filter((v) => existsSync(join(buildTools, v, "d8")))
+    .filter((v) => existsSync(join(buildTools, v, D8_NAME)))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  if (versions.length === 0) throw new Error(`No build tools with d8 in ${buildTools}`)
-  return join(buildTools, versions[versions.length - 1], "d8")
+  if (versions.length === 0) throw new Error(`No build tools with ${D8_NAME} in ${buildTools}`)
+  return join(buildTools, versions[versions.length - 1], D8_NAME)
+}
+
+// execFileSync cannot run a .bat file directly, so on Windows it goes through
+// cmd.exe, with every argument quoted: SDK paths often contain spaces.
+function runD8(d8, args) {
+  if (!IS_WINDOWS) {
+    execFileSync(d8, args, { stdio: "inherit" })
+    return
+  }
+  const command = [d8, ...args].map((arg) => `"${arg}"`).join(" ")
+  execFileSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${command}"`], {
+    stdio: "inherit",
+    windowsVerbatimArguments: true,
+  })
 }
 
 const work = mkdtempSync(join(tmpdir(), "scrcpy-mcp-launcher-"))
@@ -31,11 +49,9 @@ try {
   const classes = join(work, "classes")
   const jar = join(work, "launcher.jar")
   execFileSync("javac", ["--release", "11", "-d", classes, SOURCE], { stdio: "inherit" })
-  execFileSync(
-    findD8(),
-    ["--release", "--min-api", MIN_API, "--output", jar, join(classes, "ScrcpyMcpLauncher.class")],
-    { stdio: "inherit" }
-  )
+  runD8(findD8(), [
+    "--release", "--min-api", MIN_API, "--output", jar, join(classes, "ScrcpyMcpLauncher.class"),
+  ])
 
   const base64 = readFileSync(jar).toString("base64")
   const lines = base64.match(/.{1,96}/g).map((line) => `  "${line}",`).join("\n")

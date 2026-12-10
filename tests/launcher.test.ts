@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest"
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
 import {
   buildServerArgs,
   formatConnectFailure,
@@ -6,7 +9,7 @@ import {
   launcherFailedToStart,
   type AudioSourceName,
 } from "../src/utils/scrcpy.js"
-import { launcherEnabled } from "../src/utils/launcher.js"
+import { launcherEnabled, withLauncherJar } from "../src/utils/launcher.js"
 import { LAUNCHER_JAR_BASE64 } from "../src/utils/launcher-jar.js"
 import {
   SCRCPY_LAUNCHER_ARGS_ENV,
@@ -170,5 +173,41 @@ describe("embedded launcher jar", () => {
     const jar = Buffer.from(LAUNCHER_JAR_BASE64, "base64")
     expect(jar.subarray(0, 4)).toEqual(Buffer.from("PK\x03\x04", "latin1"))
     expect(jar.includes("classes.dex")).toBe(true)
+  })
+})
+
+describe("withLauncherJar", () => {
+  it("writes the jar into a private directory of its own, and removes it after", async () => {
+    let seen = ""
+    await withLauncherJar(async (jarPath) => {
+      seen = jarPath
+      const dir = path.dirname(jarPath)
+      // Not straight into the shared temp directory under a predictable name,
+      // where another account could create the file first and swap its bytes.
+      expect(dir).not.toBe(os.tmpdir())
+      expect(path.dirname(dir)).toBe(os.tmpdir())
+      expect(fs.readFileSync(jarPath)).toEqual(Buffer.from(LAUNCHER_JAR_BASE64, "base64"))
+      if (process.platform !== "win32") {
+        expect(fs.statSync(dir).mode & 0o077).toBe(0)
+        expect(fs.statSync(jarPath).mode & 0o077).toBe(0)
+      }
+    })
+    expect(seen).not.toBe("")
+    expect(fs.existsSync(path.dirname(seen))).toBe(false)
+  })
+
+  it("removes the directory when the push fails too", async () => {
+    let seen = ""
+    await expect(withLauncherJar(async (jarPath) => {
+      seen = jarPath
+      throw new Error("adb push failed")
+    })).rejects.toThrow("adb push failed")
+    expect(fs.existsSync(path.dirname(seen))).toBe(false)
+  })
+
+  it("uses a new directory each time", async () => {
+    const first = await withLauncherJar(async (jarPath) => jarPath)
+    const second = await withLauncherJar(async (jarPath) => jarPath)
+    expect(path.dirname(second)).not.toBe(path.dirname(first))
   })
 })
