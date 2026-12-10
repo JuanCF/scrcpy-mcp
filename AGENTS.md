@@ -60,6 +60,8 @@ src/
 │   ├── audio.ts       # Audio hub, playback sink, recording/clip encoder sinks
 │   ├── ffmpeg.ts      # ffmpeg/ffplay binary resolution
 │   ├── h264.ts        # H.264 SPS parsing (frame size changes on rotation)
+│   ├── launcher.ts    # Pushes the launcher that starts the scrcpy server
+│   ├── launcher-jar.ts # Generated: the launcher jar, base64 (npm run build:launcher)
 │   ├── scrcpy.ts      # scrcpy session lifecycle, control protocol, video decode
 │   ├── mjpeg.ts       # HTTP MJPEG server and ffplay viewer launcher
 │   └── constants.ts   # Shared constants (protocol types, env vars, keycodes)
@@ -191,6 +193,7 @@ server.registerTool(
 - `ANDROID_SERIAL`: Default device serial
 - `FFMPEG_PATH`: Custom ffmpeg binary path (default: "ffmpeg")
 - `FFPLAY_PATH`: Custom ffplay binary path (default: "ffplay")
+- `SCRCPY_MCP_LAUNCHER`: Set to `0` to start the scrcpy server directly instead of through the launcher
 
 ### Comments
 
@@ -221,6 +224,12 @@ server.registerTool(
   isError?: true               // set for error responses
 }
 ```
+
+### Server Launcher (`launcher/ScrcpyMcpLauncher.java`)
+
+- The scrcpy server is started as `app_process / ScrcpyMcpLauncher`, with its options in the `SCRCPY_MCP_ARGS` environment variable, because some Samsung firmwares abort it when the command line is long (Genymobile/scrcpy#7169)
+- `buildServerArgs()` builds either form (`"launcher"` or `"direct"`); `startSession()` falls back to `"direct"` if the launcher cannot be pushed or never starts the server
+- The launcher jar is embedded in `src/utils/launcher-jar.ts`. After changing the Java source, run `npm run build:launcher` (needs a JDK and `ANDROID_HOME` with the build tools) and commit the regenerated module
 
 ## Before Committing
 
