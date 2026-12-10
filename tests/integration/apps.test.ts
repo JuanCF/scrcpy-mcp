@@ -207,8 +207,11 @@ describe("App Tools Integration", () => {
       const installParsed = parseResult(installResult) as {
         success: boolean
         message: string
+        packageName?: string
       }
       expect(installParsed.success).toBe(true)
+      // Read from the APK itself, so an agent can start the app right away.
+      expect(installParsed.packageName).toBe(testApkPackage)
 
       // Past this point the APK is on the device, so the uninstall has to happen
       // even if the assertion below fails — otherwise a red run leaves the test
