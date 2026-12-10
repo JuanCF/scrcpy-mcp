@@ -45,6 +45,18 @@
       "description": "Uninstall an app from the device."
     },
     {
+      "name": "audio_capture",
+      "description": "Capture a bounded clip of device audio and return it as an audio content block. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Returns the audio to the caller as an audio content block — use audio_record_start to write a long capture to a file on the host instead."
+    },
+    {
+      "name": "audio_record_start",
+      "description": "Start capturing device audio to a file on the host. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Recordings are automatically stopped after maxDuration seconds (default 300). Unlike screen_record_* this writes to the host filesystem directly."
+    },
+    {
+      "name": "audio_record_stop",
+      "description": "Stop capturing device audio and finalise the file on the host. Returns the file path, size, and duration."
+    },
+    {
       "name": "clipboard_get",
       "description": "Get the current clipboard content from the device. Uses scrcpy GET_CLIPBOARD when a session is active (works on Android 10+), falls back to ADB clipboard commands."
     },
@@ -141,12 +153,20 @@
       "description": "Execute an arbitrary ADB shell command on the device and return the output. Use this for any device operation not covered by other tools."
     },
     {
+      "name": "start_audio_stream",
+      "description": "Stream device audio to the host's speakers via ffplay. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while streaming. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio."
+    },
+    {
       "name": "start_session",
       "description": "Start a scrcpy session for fast input control and screenshots. When a session is active, tap/swipe/text/screenshot are 10-50x faster. Requires scrcpy-server to be installed."
     },
     {
       "name": "start_video_stream",
-      "description": "Start an HTTP MJPEG video stream of the device screen. Opens a native ffplay window that connects to the stream URL. Requires an active scrcpy session."
+      "description": "Start an HTTP MJPEG video stream of the device screen and open a viewer window (ffplay). Starts a scrcpy session automatically if needed."
+    },
+    {
+      "name": "stop_audio_stream",
+      "description": "Stop streaming device audio to the host's speakers."
     },
     {
       "name": "stop_session",
@@ -171,6 +191,10 @@
     {
       "name": "ui_find_element",
       "description": "Find UI elements on screen by text, resource ID, class name, or content description. Returns matching elements with their tap coordinates. At least one search criterion must be provided."
+    },
+    {
+      "name": "version",
+      "description": "Report which scrcpy version is being used by the MCP server. The version always describes the scrcpy-server file the session pushes: it comes from the SCRCPY_SERVER_VERSION environment variable, or from the scrcpy client belonging to the same install as that server, or a built-in default."
     }
   ],
   "compatibility": {
