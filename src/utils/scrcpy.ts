@@ -2113,7 +2113,11 @@ export async function startSession(
     return currentSession
   } catch (err) {
     if (session) {
-      session.videoProcess?.kill()
+      if (session.videoProcess) {
+        const decoder = session.videoProcess
+        session.videoProcess = null
+        stopDecoder(decoder)
+      }
       session.controlSocket?.destroy()
       sessions.delete(s)
     }
