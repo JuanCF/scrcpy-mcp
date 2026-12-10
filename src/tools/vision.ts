@@ -21,6 +21,10 @@ export interface FinishedRecording {
   exit: ProcessExit;
   /** What screenrecord printed, for a recording that ended with an error. */
   output: string;
+  /** The screenrecord process it came from, so a failed start can drop its own. */
+  proc?: ChildProcess;
+  /** Stopped by screen_record_stop, kept only because pulling it failed. */
+  stoppedByStop?: boolean;
 }
 
 // screenrecord ends by itself at its time limit (duration, or the device's
@@ -160,7 +164,7 @@ export function registerVisionTools(server: McpServer) {
       proc.on("close", (code, signal) => {
         if (recordingSessions.get(s) !== recording) return
         recordingSessions.delete(s)
-        finishedRecordings.set(s, { remotePath, exit: { code, signal }, output: output() })
+        finishedRecordings.set(s, { remotePath, exit: { code, signal }, output: output(), proc })
       })
       proc.stderr?.on("data", (data) => {
         console.error(`[screenrecord ${s}] ${data}`)
@@ -198,6 +202,9 @@ export function registerVisionTools(server: McpServer) {
       }
       if (exit && exit.code !== 0) {
         forget()
+        // close may have run first and kept it as a recording that ended on
+        // its own; a start that failed is not one to collect.
+        if (finishedRecordings.get(s)?.proc === proc) finishedRecordings.delete(s)
         const said = output()
         const message = `screenrecord failed on device ${s} (${describeExit(exit)})` +
           (said ? `: ${said}` : "")
@@ -251,10 +258,8 @@ export function registerVisionTools(server: McpServer) {
       const s = await resolveSerial(serial);
 
       const session = recordingSessions.get(s);
-      let remotePath: string;
-      let summary: string;
+      let collected: FinishedRecording;
       if (session) {
-        remotePath = session.remotePath;
         session.stopped = true;
         recordingSessions.delete(s);
 
@@ -264,7 +269,12 @@ export function registerVisionTools(server: McpServer) {
           new Promise<void>((resolve) => session.proc.once("close", () => resolve())),
           new Promise<void>((resolve) => setTimeout(resolve, 2000)),
         ]);
-        summary = "Recording stopped";
+        collected = {
+          remotePath: session.remotePath,
+          exit: { code: 0, signal: null },
+          output: "",
+          stoppedByStop: true,
+        };
       } else {
         const finished = finishedRecordings.get(s);
         if (!finished) {
@@ -274,10 +284,15 @@ export function registerVisionTools(server: McpServer) {
             structuredContent: { success: false, message },
           };
         }
+        // Taken out while it is being collected, so a concurrent stop cannot
+        // collect it too; put back below if the pull fails.
         finishedRecordings.delete(s);
-        remotePath = finished.remotePath;
-        summary = describeFinishedRecording(s, finished).replace(/\.$/, "");
+        collected = finished;
       }
+      const { remotePath } = collected;
+      const summary = collected.stoppedByStop
+        ? "Recording stopped"
+        : describeFinishedRecording(s, collected).replace(/\.$/, "");
 
       if (pullToHost) {
         const targetPath = localPath || `./recording-${s}.mp4`;
@@ -290,11 +305,16 @@ export function registerVisionTools(server: McpServer) {
           };
         } catch (error) {
           const err = error as Error;
+          // Keep it collectable so the pull can be retried, unless a newer
+          // recording has taken its place meanwhile.
+          const retryable = !recordingSessions.has(s) && !finishedRecordings.has(s);
+          if (retryable) finishedRecordings.set(s, collected);
           return {
             content: [
               {
                 type: "text" as const,
-                text: `Failed to pull recording from ${remotePath} to ${targetPath}: ${err.message}`,
+                text: `${summary}, but pulling it from ${remotePath} to ${targetPath} failed: ${err.message}` +
+                  (retryable ? ". Call screen_record_stop again to retry the pull." : ""),
               },
             ],
             isError: true as const,
