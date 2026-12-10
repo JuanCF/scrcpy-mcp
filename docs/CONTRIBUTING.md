@@ -66,8 +66,12 @@ When a labeled PR merges, the workflow will:
 1. Read the version from `package.json`
 2. Create and push a git tag (e.g. `v1.2.4`)
 3. Publish to npm
-4. Publish to the MCP Registry
+4. Wait until npm shows the new version (npm can take several minutes after it accepts a package), then publish to the MCP Registry
+
+Steps 1–3 are the `publish` job and step 4 is the `registry` job. If only the `registry` job fails, open the run and use **Re-run failed jobs**: it repeats step 4 alone, without the tag check, which fails once the tag exists. Both jobs use the merged PR's commit, so a re-run publishes the same release even after `main` has moved on.
 
 ### Emergency / manual release
 
 If you need to trigger a publish outside a PR merge, go to **Actions → Publish → Run workflow**.
+
+To publish a release to the MCP Registry only (its version must already be on npm), tick **registry_only** in the same dialog and give the release's tag or commit in **release_ref**, or run `gh workflow run publish.yml -f registry_only=true -f release_ref=v1.2.4`. The version comes from `package.json` at that ref, not from `main`. Use it to finish a release whose registry step failed in a run that predates the `registry` job, where re-running repeats the tag check.

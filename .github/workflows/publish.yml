@@ -6,6 +6,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      registry_only:
+        description: "Only publish release_ref's version to the MCP Registry (it must already be on npm). Use it to finish a release whose registry step failed."
+        type: boolean
+        default: false
+      release_ref:
+        description: "With registry_only: the tag or commit of the release to publish to the MCP Registry, for example v0.6.0."
+        type: string
+        default: ""
 permissions:
   contents: write
   id-token: write
@@ -13,8 +22,9 @@ jobs:
   publish:
     # Run on merge only when a release label is present, or when triggered manually
     if: |
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.registry_only) ||
       (
+        github.event_name == 'pull_request' &&
         github.event.pull_request.merged == true &&
         (
           contains(github.event.pull_request.labels.*.name, 'patch') ||
@@ -23,11 +33,20 @@ jobs:
         )
       )
     runs-on: ubuntu-latest
+    outputs:
+      # The commit released, so the registry job reads the same version even
+      # if main has moved on by then (or by a re-run).
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: main
+          # The merged PR's own commit, not whatever main points to when the
+          # job starts; a manual run releases main.
+          ref: ${{ github.event.pull_request.merge_commit_sha || 'main' }}
+      - name: Record the released commit
+        id: release
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
@@ -41,7 +60,7 @@ jobs:
             echo "Invalid or missing version in package.json: '$VERSION'"
             exit 1
           fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Check tag does not already exist
         run: |
           set -euo pipefail
@@ -67,6 +86,60 @@ jobs:
         run: npm rebuild esbuild --ignore-scripts=false
       - name: Publish to npm (Trusted Publishing)
         run: npm publish --access public --provenance --ignore-scripts=false
+
+  # A job of its own, so a registry failure can be re-run ("Re-run failed jobs")
+  # without repeating the tag check, which fails once the tag exists.
+  registry:
+    needs: publish
+    # After a successful publish, or on its own with registry_only.
+    if: |
+      always() &&
+      (
+        needs.publish.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && inputs.registry_only)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the release to publish
+        env:
+          RELEASE_REF: ${{ needs.publish.outputs.sha || inputs.release_ref }}
+        run: |
+          if [ -z "$RELEASE_REF" ]; then
+            echo "registry_only needs release_ref: the tag or commit of the release, for example v0.6.0."
+            exit 1
+          fi
+          echo "Publishing the release at $RELEASE_REF"
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.publish.outputs.sha || inputs.release_ref }}
+      - name: Read version from package.json
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ -z "$VERSION" ] || ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "Invalid or missing version in package.json: '$VERSION'"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      # npm can take minutes to show a version it has accepted ("Your package is
+      # being processed"), and the registry rejects a package version npm does
+      # not show yet. 0.6.0 took 6 minutes.
+      - name: Wait for the version on npm
+        # A hard limit: each npm view adds its own time to the 20 s pauses.
+        timeout-minutes: 30
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          for attempt in $(seq 1 90); do
+            if npm view "scrcpy-mcp@${VERSION}" version 2>/dev/null | grep -qx "$VERSION"; then
+              echo "scrcpy-mcp@${VERSION} is on npm"
+              exit 0
+            fi
+            echo "scrcpy-mcp@${VERSION} not on npm yet (attempt ${attempt}/90), waiting 20 s"
+            sleep 20
+          done
+          echo "scrcpy-mcp@${VERSION} did not appear on npm within 30 minutes"
+          exit 1
       # -----------------------------
       # MCP REGISTRY SECTION
       # -----------------------------
