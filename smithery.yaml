@@ -21,6 +21,12 @@ startCommand:
       FFMPEG_PATH:
         type: string
         description: Path to the ffmpeg binary
+      FFPLAY_PATH:
+        type: string
+        description: Path to the ffplay binary (video stream viewer and audio playback)
+      SCRCPY_MCP_LAUNCHER:
+        type: string
+        description: Set to 0 to start the scrcpy server directly instead of through scrcpy-mcp's launcher (debugging only)
   commandFunction: |
     (config) => ({
       command: "npx",
@@ -31,5 +37,7 @@ startCommand:
         ...(config.SCRCPY_SERVER_PATH && { SCRCPY_SERVER_PATH: config.SCRCPY_SERVER_PATH }),
         ...(config.SCRCPY_SERVER_VERSION && { SCRCPY_SERVER_VERSION: config.SCRCPY_SERVER_VERSION }),
         ...(config.FFMPEG_PATH && { FFMPEG_PATH: config.FFMPEG_PATH }),
+        ...(config.FFPLAY_PATH && { FFPLAY_PATH: config.FFPLAY_PATH }),
+        ...(config.SCRCPY_MCP_LAUNCHER && { SCRCPY_MCP_LAUNCHER: config.SCRCPY_MCP_LAUNCHER }),
       }
     })
