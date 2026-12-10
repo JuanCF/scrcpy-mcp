@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
-import { execAdb } from "../../src/utils/adb.js"
+import { execAdb, waitForAdbdRestart } from "../../src/utils/adb.js"
 import { connectClient, disconnectClient, callTool, parseResult } from "./mcp-client.js"
 
 const runWifiTests = process.env.TEST_WIFI === "1"
@@ -35,27 +35,58 @@ describe.skipIf(!runWifiTests)("Wi-Fi ADB Tools Integration", () => {
     if (wifiAddress && deviceSerial) {
       try {
         await execAdb(["-s", deviceSerial, "usb"])
+        // Without this, the global teardown that runs next can find no device
+        // and fail to restore the screen timeout.
+        await waitForAdbdRestart(deviceSerial)
       } catch {
         // ignore
       }
     }
     await disconnectClient()
-  }, 30000)
+  }, 60000)
 
   it("should connect to and disconnect from the device over Wi-Fi", async () => {
     expect(deviceSerial).toBeTruthy()
+
+    // A running session is what made the switch fail before: adbd restarts and
+    // cuts it off. connect_wifi now stops it first and says so.
+    const session = parseResult(await callTool("start_session", { serial: deviceSerial! })) as {
+      status: string
+      message?: string
+    }
+    expect(session.status, `start_session failed: ${session.message}`).toBe("connected")
 
     const connectResult = await callTool("connect_wifi", {
       serial: deviceSerial!,
       port: 5555,
     })
-    const connectMessage = String(parseResult(connectResult))
-    expect(connectResult.isError || connectMessage.toLowerCase().includes("failed")).toBe(false)
-    expect(connectMessage).toContain("Connected to")
+    expect(connectResult.isError, `connect_wifi failed: ${JSON.stringify(connectResult.content)}`).toBeFalsy()
+    const connected = connectResult.structuredContent as {
+      success: boolean
+      address?: string
+      sessionStopped?: boolean
+      message: string
+    }
+    expect(connected.success).toBe(true)
+    expect(connected.message).toContain("Connected to")
+    expect(connected.address).toMatch(/^\d+\.\d+\.\d+\.\d+:5555$/)
+    expect(connected.sessionStopped).toBe(true)
+    wifiAddress = connected.address!
 
-    const addressMatch = connectMessage.match(/Connected to\s+([\d.:]+)/)
-    expect(addressMatch).toBeTruthy()
-    wifiAddress = addressMatch![1]
+    // USB is back by the time connect_wifi returns: the dry run that found
+    // this saw device_list come back empty right after the switch.
+    const listed = parseResult(await callTool("device_list")) as {
+      devices: Array<{ serial: string; state: string }>
+    }
+    expect(listed.devices).toContainEqual(expect.objectContaining({ serial: deviceSerial, state: "device" }))
+
+    // The device answers on the new address.
+    const model = await callTool("shell_exec", {
+      serial: wifiAddress,
+      command: "getprop ro.product.model",
+    })
+    expect(model.isError, `shell_exec over Wi-Fi failed: ${JSON.stringify(model.content)}`).toBeFalsy()
+    expect((model.structuredContent as { output: string }).output.trim()).not.toBe("")
 
     const disconnectResult = await callTool("disconnect_wifi", { address: wifiAddress })
     const disconnectMessage = String(parseResult(disconnectResult))

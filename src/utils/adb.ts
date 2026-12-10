@@ -36,6 +36,29 @@ export async function execAdb(
   }
 }
 
+/**
+ * Wait out a restart of adbd on the device, as `adb tcpip` and `adb usb` start
+ * one: first for the device to drop off, then for it to come back. Waiting only
+ * for it to be there can return before the restart begins. Throws if it does
+ * not come back within returnTimeoutMs.
+ */
+export async function waitForAdbdRestart(
+  serial: string,
+  dropTimeoutMs: number = 5000,
+  returnTimeoutMs: number = 20000
+): Promise<void> {
+  const dropDeadline = Date.now() + dropTimeoutMs;
+  while (Date.now() < dropDeadline) {
+    try {
+      await execAdb(["-s", serial, "get-state"], 2000);
+    } catch {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  await execAdb(["-s", serial, "wait-for-device"], returnTimeoutMs);
+}
+
 export async function execAdbRaw(
   args: string[],
   timeout: number = DEFAULT_TIMEOUT
