@@ -105,6 +105,63 @@ export function releaseAudioSink(serial: string, kind: AudioSinkKind): void {
   if (claims.size === 0) audioClaims.delete(serial)
 }
 
+// start_audio_stream holds the playback claim until its sink is registered:
+// through a session restart and the ffplay startup check, while the sink may
+// already be attached to the hub. A stop_audio_stream in that window finds no
+// sink to stop, so it is recorded here and the start honours it.
+const playbackStopRequests = new Set<string>()
+
+/**
+ * Records a stop for a playback that is still starting. Returns false when no
+ * start is in progress, so the caller reports that nothing is playing.
+ */
+export function requestPlaybackStop(serial: string): boolean {
+  if (!audioClaims.get(serial)?.has("playback")) return false
+  playbackStopRequests.add(serial)
+  return true
+}
+
+/** Whether a stop arrived while this start was in progress; clears it. */
+export function takePlaybackStopRequest(serial: string): boolean {
+  return playbackStopRequests.delete(serial)
+}
+
+/**
+ * Registers a started playback sink so stop_audio_stream can find it, unless
+ * a stop arrived while it was starting: then the sink is detached (ending
+ * ffplay) and false is returned. Exported for tests.
+ */
+export function finishPlaybackStart(serial: string, sink: PlaybackSink): boolean {
+  if (takePlaybackStopRequest(serial)) {
+    detachAudioSink(serial, sink.id)
+    return false
+  }
+  playbackSinks.set(serial, sink)
+  // If ffplay dies later (its audio device goes away, say), drop it so the
+  // next start_audio_stream starts a new one instead of reporting a stream
+  // that is "already playing".
+  void sink.exited.then(() => {
+    if (playbackSinks.get(serial) === sink) {
+      playbackSinks.delete(serial)
+      detachAudioSink(serial, "playback")
+    }
+  })
+  return true
+}
+
+function stoppedWhileStarting() {
+  return {
+    content: [{
+      type: "text" as const,
+      text: JSON.stringify({
+        status: "error",
+        message: "The audio stream was stopped by stop_audio_stream while it was starting.",
+      }, null, 2),
+    }],
+    isError: true as const,
+  }
+}
+
 function otherAudioUsers(serial: string, kind: AudioSinkKind): string[] {
   const users = new Set<string>([...listAudioSinks(serial), ...(audioClaims.get(serial) ?? [])])
   users.delete(kind)
@@ -544,6 +601,7 @@ export function registerAudioTools(server: McpServer): void {
           }
         }
         claimed = s
+        takePlaybackStopRequest(s)
 
         const { session, sessionRestarted } = await ensureAudioSession(s, "playback", {
           audioSource,
@@ -563,6 +621,9 @@ export function registerAudioTools(server: McpServer): void {
           }
         }
 
+        // A stop during the session (re)start: do not start ffplay at all.
+        if (takePlaybackStopRequest(s)) return stoppedWhileStarting()
+
         let sink: PlaybackSink
         try {
           sink = await startPlayback(s, PLAYBACK_STARTUP_GRACE_MS)
@@ -578,16 +639,7 @@ export function registerAudioTools(server: McpServer): void {
             isError: true as const,
           }
         }
-        playbackSinks.set(s, sink)
-        // If ffplay dies later (its audio device goes away, say), drop it so
-        // the next start_audio_stream starts a new one instead of reporting
-        // a stream that is "already playing".
-        void sink.exited.then(() => {
-          if (playbackSinks.get(s) === sink) {
-            playbackSinks.delete(s)
-            detachAudioSink(s, "playback")
-          }
-        })
+        if (!finishPlaybackStart(s, sink)) return stoppedWhileStarting()
 
         const structured = {
           status: "playing",
@@ -614,7 +666,10 @@ export function registerAudioTools(server: McpServer): void {
           isError: true as const,
         }
       } finally {
-        if (claimed) releaseAudioSink(claimed, "playback")
+        if (claimed) {
+          takePlaybackStopRequest(claimed)
+          releaseAudioSink(claimed, "playback")
+        }
       }
     }
   )
@@ -643,6 +698,16 @@ export function registerAudioTools(server: McpServer): void {
         const s = await resolveSerial(serial)
         const sink = playbackSinks.get(s)
         if (!sink) {
+          if (requestPlaybackStop(s)) {
+            const structured = {
+              status: "stopped",
+              message: "The audio stream was still starting; it is cancelled and will not play.",
+            }
+            return {
+              content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+              structuredContent: structured,
+            }
+          }
           return {
             content: [{
               type: "text" as const,

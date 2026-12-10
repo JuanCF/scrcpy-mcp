@@ -47,8 +47,12 @@ import {
   recordingBudgetBytes,
   claimAudioSink,
   releaseAudioSink,
+  requestPlaybackStop,
+  takePlaybackStopRequest,
+  finishPlaybackStart,
   type ActiveRecording,
 } from "../src/tools/audio.js"
+import type { PlaybackSink } from "../src/utils/audio.js"
 import { probeBinary } from "../src/utils/ffmpeg.js"
 
 describe("parseAudioHeader", () => {
@@ -913,5 +917,73 @@ describe("startPlayback", () => {
     if (!probeBinary("ffplay")) return
     stopAudioHub(serial)
     await expect(startPlayback(serial, 300)).rejects.toThrow(/audio hub is not running/)
+  })
+})
+
+describe("stopping a playback that is still starting", () => {
+  const serial = "starting-device"
+  let socket: net.Socket
+
+  function fakePlaybackSink(): PlaybackSink {
+    return {
+      id: "playback",
+      write: () => {},
+      end: vi.fn(),
+      exited: new Promise<void>(() => {}),
+      exit: null,
+      stderr: "",
+    } as unknown as PlaybackSink
+  }
+
+  beforeEach(() => {
+    socket = new EventEmitter() as unknown as net.Socket
+    socket.resume = vi.fn()
+    socket.off = socket.off.bind(socket)
+    socket.on = socket.on.bind(socket)
+    startAudioHub(serial, socket)
+  })
+
+  afterEach(() => {
+    takePlaybackStopRequest(serial)
+    releaseAudioSink(serial, "playback")
+    stopAudioHub(serial)
+  })
+
+  it("has nothing to stop when no start is in progress", () => {
+    expect(requestPlaybackStop(serial)).toBe(false)
+    expect(takePlaybackStopRequest(serial)).toBe(false)
+  })
+
+  it("records a stop that arrives while start_audio_stream holds its claim", () => {
+    expect(claimAudioSink(serial, "playback")).toBe(true)
+    expect(requestPlaybackStop(serial)).toBe(true)
+    expect(takePlaybackStopRequest(serial)).toBe(true)
+    expect(takePlaybackStopRequest(serial)).toBe(false)
+  })
+
+  it("ends a sink that was attached during startup when a stop arrived meanwhile", () => {
+    // startPlayback attaches the sink before its startup check; a stop during
+    // that check found nothing registered and could not end it.
+    claimAudioSink(serial, "playback")
+    const sink = fakePlaybackSink()
+    attachAudioSink(serial, sink)
+    requestPlaybackStop(serial)
+
+    expect(finishPlaybackStart(serial, sink)).toBe(false)
+    expect(sink.end).toHaveBeenCalled()
+    expect(listAudioSinks(serial)).toEqual([])
+  })
+
+  it("registers the sink when no stop arrived", () => {
+    claimAudioSink(serial, "playback")
+    const sink = fakePlaybackSink()
+    attachAudioSink(serial, sink)
+
+    expect(finishPlaybackStart(serial, sink)).toBe(true)
+    expect(sink.end).not.toHaveBeenCalled()
+    expect(listAudioSinks(serial)).toEqual(["playback"])
+    // Registered, so a stop now finds the sink rather than being recorded.
+    releaseAudioSink(serial, "playback")
+    expect(requestPlaybackStop(serial)).toBe(false)
   })
 })
