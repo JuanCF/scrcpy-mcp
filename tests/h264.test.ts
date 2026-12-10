@@ -95,6 +95,28 @@ describe("createSpsScanner", () => {
     expect(scan([data])).toEqual([{ width: 376, height: 800 }])
   })
 
+  it("hands over the stream from the SPS start code, for a decoder to start there", () => {
+    const tail = Buffer.from("41aabbcc", "hex")
+    const restarted = annexB(SPS_HIGH_1024X640, PPS, IDR_SLICE)
+    const handed: Buffer[] = []
+    const feed = createSpsScanner((_size, fromSps) => handed.push(fromSps))
+    feed(Buffer.concat([annexB(tail), restarted]))
+    expect(handed).toEqual([restarted])
+  })
+
+  it("includes the part of the SPS that arrived in an earlier chunk", () => {
+    const restarted = annexB(SPS_HIGH_1024X640, PPS, IDR_SLICE)
+    // Split inside the start code and inside the SPS: the scanner holds both
+    // back, so what it hands over still starts at the start code.
+    for (const split of [2, START_CODE.length + 5]) {
+      const handed: Buffer[] = []
+      const feed = createSpsScanner((_size, fromSps) => handed.push(fromSps))
+      feed(restarted.subarray(0, split))
+      feed(restarted.subarray(split))
+      expect(handed, `split at ${split}`).toEqual([restarted])
+    }
+  })
+
   it("reports every SPS when the encoder restarts at a new size", () => {
     const rotated = Buffer.concat([
       stream,
