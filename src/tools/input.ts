@@ -175,6 +175,33 @@ async function longPressViaScrcpy(
   sendTouchEvent(serial, ACTION_UP, fx, fy, width, height, 0.0)
 }
 
+/**
+ * The wheel amounts for a scroll of dx, dy (positive dx scrolls right, positive
+ * dy scrolls down). Android's AXIS_HSCROLL is positive to the right, but its
+ * AXIS_VSCROLL is positive for a wheel turned away from the user, which scrolls
+ * up, so dy is negated. Scaled to the ±16 range serializeInjectScrollEvent takes.
+ */
+export function scrollWheelAmounts(dx: number, dy: number): { hScroll: number; vScroll: number } {
+  return { hScroll: dx * 16, vScroll: dy === 0 ? 0 : -dy * 16 }
+}
+
+/**
+ * Where an ADB swipe for a scroll of dx, dy ends. The finger moves against the
+ * scroll: scrolling down means dragging the content up.
+ */
+export function scrollSwipeEnd(
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  distance: number
+): { x: number; y: number } {
+  return {
+    x: Math.max(0, Math.round(x - dx * distance)),
+    y: Math.max(0, Math.round(y - dy * distance)),
+  }
+}
+
 async function scrollViaScrcpy(
   serial: string,
   x: number,
@@ -183,8 +210,9 @@ async function scrollViaScrcpy(
   dy: number
 ): Promise<void> {
   const { x: fx, y: fy, width, height } = nativeToFrame(serial, x, y)
+  const { hScroll, vScroll } = scrollWheelAmounts(dx, dy)
 
-  sendControlMessage(serial, serializeInjectScrollEvent(fx, fy, width, height, dx * 16, dy * 16))
+  sendControlMessage(serial, serializeInjectScrollEvent(fx, fy, width, height, hScroll, vScroll))
 }
 
 async function keyEventViaScrcpy(serial: string, keycode: number): Promise<void> {
@@ -495,12 +523,12 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "scroll",
     {
-      description: "Scroll at the specified position. dx and dy are scroll amounts (-1 to 1 range approximated for ADB).",
+      description: "Scroll at the specified position, like a mouse wheel: positive dy reveals the content below, negative dy the content above. dx and dy are scroll amounts in the -1 to 1 range (one wheel notch each way); without a session they become a short ADB swipe.",
       inputSchema: {
         x: z.number().int().nonnegative().describe("X coordinate to scroll at"),
         y: z.number().int().nonnegative().describe("Y coordinate to scroll at"),
-        dx: z.number().describe("Horizontal scroll amount (negative=left, positive=right)"),
-        dy: z.number().describe("Vertical scroll amount (negative=up, positive=down)"),
+        dx: z.number().describe("Horizontal scroll amount (negative=left, positive=right: reveals the content to the right)"),
+        dy: z.number().describe("Vertical scroll amount (negative=up, positive=down: reveals the content below)"),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: actionOutputSchema,
@@ -529,10 +557,9 @@ export function registerInputTools(server: McpServer): void {
         const duration = 300
         const distance = 100
 
-        const endX = Math.max(0, Math.round(x + dx * distance))
-        const endY = Math.max(0, Math.round(y + dy * distance))
+        const end = scrollSwipeEnd(x, y, dx, dy, distance)
 
-        await execAdbShell(s, `input swipe ${x} ${y} ${endX} ${endY} ${duration}`)
+        await execAdbShell(s, `input swipe ${x} ${y} ${end.x} ${end.y} ${duration}`)
         return actionOk(`Scrolled at (${x}, ${y}) with delta (${dx}, ${dy})`)
       } catch (error) {
         const err = error as Error

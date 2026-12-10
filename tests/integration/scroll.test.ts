@@ -1,0 +1,131 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest"
+import {
+  connectClient,
+  disconnectClient,
+  callTool,
+  parseResult,
+  expectActionOk,
+  stopSessionOrFail,
+} from "./mcp-client.js"
+
+// Regression coverage for the scroll direction: positive dy must reveal the
+// content below (the list moves up) and negative dy the content above, through
+// a session and through the ADB fallback alike. Both paths used to scroll the
+// opposite way, and `scroll` reports success either way, so each case reads
+// where the Settings rows sit before and after.
+
+const SETTINGS_PACKAGE = "com.android.settings"
+const LIST_SETTLE_MS = 15000
+// Well under what one wheel step or one fallback swipe moves the list.
+const MIN_SHIFT_PX = 30
+
+interface Row {
+  text: string
+  tapY: number
+}
+
+interface SessionInfo {
+  status: string
+  message?: string
+  videoAvailable: boolean
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function waitFor<T>(
+  description: string,
+  timeoutMs: number,
+  probe: () => Promise<T | undefined>
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await probe()
+    if (value !== undefined) return value
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`)
+    await sleep(250)
+  }
+}
+
+async function titleRows(): Promise<Row[]> {
+  const found = parseResult(
+    await callTool("ui_find_element", { resourceId: "android:id/title" })
+  ) as { elements: Row[] }
+  return found.elements.filter((row) => row.text.length > 0)
+}
+
+/**
+ * Each Settings title's y, once two reads in a row agree: the list keeps moving
+ * for a moment after a scroll (a fling), and cards can push it down on launch.
+ */
+async function settledRows(): Promise<Map<string, number>> {
+  let previous = ""
+  return waitFor("the Settings list to stop moving", LIST_SETTLE_MS, async () => {
+    const rows = await titleRows()
+    const key = rows.map((row) => `${row.text}@${row.tapY}`).join("|")
+    const settled = rows.length > 0 && key === previous
+    previous = key
+    return settled ? new Map(rows.map((row) => [row.text, row.tapY])) : undefined
+  })
+}
+
+/** How far the rows seen both times moved, on average: negative is up. */
+function shift(before: Map<string, number>, after: Map<string, number>): number {
+  const moves = [...before]
+    .filter(([text]) => after.has(text))
+    .map(([text, y]) => after.get(text)! - y)
+  if (moves.length === 0) throw new Error("no Settings row stayed on screen across the scroll")
+  return moves.reduce((sum, move) => sum + move, 0) / moves.length
+}
+
+describe("Scroll direction", () => {
+  let point: { x: number; y: number }
+
+  beforeAll(async () => {
+    await connectClient()
+    await callTool("screen_on")
+    const info = parseResult(await callTool("device_info")) as {
+      screenWidth: number
+      screenHeight: number
+    }
+    point = { x: Math.round(info.screenWidth / 2), y: Math.round(info.screenHeight * 0.6) }
+  }, 60000)
+
+  afterAll(async () => {
+    try {
+      await callTool("key_event", { keycode: "HOME" })
+      await stopSessionOrFail()
+    } finally {
+      await disconnectClient()
+    }
+  }, 30000)
+
+  /** From the top of Settings: dy=1 moves the rows up, then dy=-1 brings them back down. */
+  async function checkDirection(): Promise<void> {
+    await callTool("app_start", { packageName: `+${SETTINGS_PACKAGE}` })
+    const atTop = await settledRows()
+
+    expectActionOk(await callTool("scroll", { ...point, dx: 0, dy: 1 }))
+    const scrolledDown = await settledRows()
+    expect(shift(atTop, scrolledDown), "dy=1 should reveal the rows below").toBeLessThan(-MIN_SHIFT_PX)
+
+    expectActionOk(await callTool("scroll", { ...point, dx: 0, dy: -1 }))
+    const scrolledUp = await settledRows()
+    expect(shift(scrolledDown, scrolledUp), "dy=-1 should reveal the rows above").toBeGreaterThan(MIN_SHIFT_PX)
+  }
+
+  it("scrolls the documented way through the ADB fallback", async () => {
+    await stopSessionOrFail()
+    await checkDirection()
+  })
+
+  it("scrolls the documented way through a session", async ({ skip }) => {
+    const session = parseResult(await callTool("start_session")) as SessionInfo
+    expect(session.status, `start_session failed: ${session.message}`).toBe("connected")
+    // Scroll events are mapped onto the video frame, so a device that cannot
+    // produce one (CI's software-rendered emulator) has nothing to check here.
+    skip(!session.videoAvailable, "no video stream on this device")
+    await checkDirection()
+  })
+})

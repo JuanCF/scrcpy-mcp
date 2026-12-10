@@ -196,12 +196,12 @@ describe("serializeInjectScrollEvent", () => {
     expect(buf.readInt16BE(15)).toBe(0) // vScroll
   })
 
-  it("encodes max downward scroll (vScroll=16) as positive i16 max", () => {
+  it("encodes a full upward wheel step (vScroll=16, Android's positive AXIS_VSCROLL) as i16 max", () => {
     const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 16)
     expect(buf.readInt16BE(15)).toBe(0x7fff)
   })
 
-  it("encodes max upward scroll (vScroll=-16) as negative i16 min", () => {
+  it("encodes a full downward wheel step (vScroll=-16) as i16 min", () => {
     const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, -16)
     expect(buf.readInt16BE(15)).toBe(-0x8000)
   })
