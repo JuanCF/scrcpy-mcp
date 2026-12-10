@@ -4,16 +4,53 @@ import { z } from "zod"
 import { execAdb, execAdbRaw, resolveSerial } from "../utils/adb.js"
 import { ADB_PATH } from "../utils/constants.js"
 import { getSession, getLatestFrame } from "../utils/scrcpy.js"
-import { describeExit, earlyExit, outputTail } from "../utils/process.js"
+import { describeExit, earlyExit, outputTail, type ProcessExit } from "../utils/process.js"
 
 interface RecordingSession {
   proc: ChildProcess;
   remotePath: string;
+  /** The device's recording generation when it started (see recordingGenerations). */
+  generation: number;
   /** Set by screen_record_stop, so a start still in its grace wait can tell. */
   stopped?: boolean;
 }
 
 const recordingSessions: Map<string, RecordingSession> = new Map();
+
+/** A recording that ended on its own, kept until screen_record_stop collects it. */
+export interface FinishedRecording {
+  remotePath: string;
+  exit: ProcessExit;
+  /** What screenrecord printed, for a recording that ended with an error. */
+  output: string;
+  /** The screenrecord process it came from, so a failed start can drop its own. */
+  proc?: ChildProcess;
+  /** Stopped by screen_record_stop, kept only because pulling it failed. */
+  stoppedByStop?: boolean;
+  /** The generation of the recording it came from. */
+  generation?: number;
+}
+
+// screenrecord ends by itself at its time limit (duration, or the device's
+// own limit, usually 180 s) or on an error. Without this the recording was
+// simply forgotten: screen_record_stop answered that nothing was recording and
+// could no longer pull the file it had written.
+const finishedRecordings: Map<string, FinishedRecording> = new Map();
+
+// Counts screen_record_start calls per device. A recording whose pull failed
+// is only put back for a retry while its generation is still the latest: a
+// newer recording may have started, ended and been collected during the pull,
+// leaving nothing in either map to show that this one was superseded.
+const recordingGenerations: Map<string, number> = new Map();
+
+/** How a recording that ended on its own is described. Exported for tests. */
+export function describeFinishedRecording(serial: string, finished: FinishedRecording): string {
+  if (finished.exit.code === 0) {
+    return `Recording on device ${serial} had already ended on its own (time limit reached).`
+  }
+  return `Recording on device ${serial} had already ended on its own with an error ` +
+    `(${describeExit(finished.exit)})` + (finished.output ? `: ${finished.output}` : "") + "."
+}
 
 // How long screen_record_start watches screenrecord before reporting it as
 // recording. A failing screenrecord exits within about half a second.
@@ -123,13 +160,26 @@ export function registerVisionTools(server: McpServer) {
       // Registered at once, before anything is awaited: while it is still
       // starting, a second screen_record_start for the device is refused and
       // screen_record_stop can stop it.
-      const recording: RecordingSession = { proc, remotePath }
+      const generation = (recordingGenerations.get(s) ?? 0) + 1
+      recordingGenerations.set(s, generation)
+      const recording: RecordingSession = { proc, remotePath, generation }
       recordingSessions.set(s, recording)
+      // A new recording supersedes one that ended on its own and was never
+      // collected.
+      finishedRecordings.delete(s)
       const forget = () => {
         if (recordingSessions.get(s) === recording) recordingSessions.delete(s)
       }
-      proc.on("close", forget)
       const output = outputTail([proc.stdout, proc.stderr])
+      // Ending on its own, rather than through screen_record_stop or a failed
+      // start (which forget it first), keeps it for screen_record_stop.
+      proc.on("close", (code, signal) => {
+        if (recordingSessions.get(s) !== recording) return
+        recordingSessions.delete(s)
+        finishedRecordings.set(s, {
+          remotePath, exit: { code, signal }, output: output(), proc, generation,
+        })
+      })
       proc.stderr?.on("data", (data) => {
         console.error(`[screenrecord ${s}] ${data}`)
       })
@@ -166,6 +216,9 @@ export function registerVisionTools(server: McpServer) {
       }
       if (exit && exit.code !== 0) {
         forget()
+        // close may have run first and kept it as a recording that ended on
+        // its own; a start that failed is not one to collect.
+        if (finishedRecordings.get(s)?.proc === proc) finishedRecordings.delete(s)
         const said = output()
         const message = `screenrecord failed on device ${s} (${describeExit(exit)})` +
           (said ? `: ${said}` : "")
@@ -175,7 +228,6 @@ export function registerVisionTools(server: McpServer) {
         }
       }
 
-      if (exit) forget()
 
       const message = exit
         ? `Recording on device ${s} already finished (time limit reached). Saved to ${remotePath}`
@@ -220,41 +272,65 @@ export function registerVisionTools(server: McpServer) {
       const s = await resolveSerial(serial);
 
       const session = recordingSessions.get(s);
-      if (!session) {
-        const message = `No recording in progress for device ${s}`;
-        return {
-          content: [{ type: "text" as const, text: message }],
-          structuredContent: { success: false, message },
+      let collected: FinishedRecording;
+      if (session) {
+        session.stopped = true;
+        recordingSessions.delete(s);
+
+        session.proc.kill("SIGINT");
+
+        await Promise.race([
+          new Promise<void>((resolve) => session.proc.once("close", () => resolve())),
+          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+        ]);
+        collected = {
+          remotePath: session.remotePath,
+          exit: { code: 0, signal: null },
+          output: "",
+          stoppedByStop: true,
+          generation: session.generation,
         };
+      } else {
+        const finished = finishedRecordings.get(s);
+        if (!finished) {
+          const message = `No recording in progress for device ${s}`;
+          return {
+            content: [{ type: "text" as const, text: message }],
+            structuredContent: { success: false, message },
+          };
+        }
+        // Taken out while it is being collected, so a concurrent stop cannot
+        // collect it too; put back below if the pull fails.
+        finishedRecordings.delete(s);
+        collected = finished;
       }
-
-      const { proc, remotePath } = session;
-      session.stopped = true;
-      recordingSessions.delete(s);
-
-      proc.kill("SIGINT");
-
-      await Promise.race([
-        new Promise<void>((resolve) => proc.once("close", () => resolve())),
-        new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-      ]);
+      const { remotePath } = collected;
+      const summary = collected.stoppedByStop
+        ? "Recording stopped"
+        : describeFinishedRecording(s, collected).replace(/\.$/, "");
 
       if (pullToHost) {
         const targetPath = localPath || `./recording-${s}.mp4`;
         try {
           await execAdb(["-s", s, "pull", remotePath, targetPath]);
-          const message = `Recording stopped and saved to ${targetPath}`;
+          const message = `${summary}; saved to ${targetPath}`;
           return {
             content: [{ type: "text" as const, text: message }],
             structuredContent: { success: true, message, localPath: targetPath },
           };
         } catch (error) {
           const err = error as Error;
+          // Keep it collectable so the pull can be retried, unless a newer
+          // recording started meanwhile, even one already gone again.
+          const retryable = recordingGenerations.get(s) === collected.generation &&
+            !recordingSessions.has(s) && !finishedRecordings.has(s);
+          if (retryable) finishedRecordings.set(s, collected);
           return {
             content: [
               {
                 type: "text" as const,
-                text: `Failed to pull recording from ${remotePath} to ${targetPath}: ${err.message}`,
+                text: `${summary}, but pulling it from ${remotePath} to ${targetPath} failed: ${err.message}` +
+                  (retryable ? ". Call screen_record_stop again to retry the pull." : ""),
               },
             ],
             isError: true as const,
@@ -262,7 +338,7 @@ export function registerVisionTools(server: McpServer) {
         }
       }
 
-      const message = `Recording stopped. File saved on device at ${remotePath}`;
+      const message = `${summary}. File saved on device at ${remotePath}`;
       return {
         content: [{ type: "text" as const, text: message }],
         structuredContent: { success: true, message },
