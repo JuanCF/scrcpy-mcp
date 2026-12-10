@@ -225,16 +225,18 @@ async function inputTextViaScrcpy(serial: string, text: string): Promise<void> {
   sendControlMessage(serial, serializeInjectText(text))
 }
 
-// Shared output schema for input/gesture tools: a simple success + message result.
+// Shared output schema for input/gesture tools: success, a message, and which
+// path delivered the input (a session falls back to ADB when its send fails).
 const actionOutputSchema = {
   success: z.boolean().describe("Whether the input action was dispatched to the device"),
   message: z.string().describe("Human-readable description of the action performed"),
+  source: z.enum(["scrcpy", "adb"]).describe("Mechanism that delivered the input (scrcpy session or adb)"),
 }
 
-function actionOk(message: string) {
+function actionOk(message: string, source: "scrcpy" | "adb") {
   return {
     content: [{ type: "text" as const, text: message }],
-    structuredContent: { success: true, message },
+    structuredContent: { success: true, message, source },
   }
 }
 
@@ -274,7 +276,7 @@ export function registerInputTools(server: McpServer): void {
         if (hasActiveSession(s)) {
           try {
             await tapViaScrcpy(s, x, y)
-            return actionOk(`Tapped at (${x}, ${y})`)
+            return actionOk(`Tapped at (${x}, ${y})`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[tap] scrcpy failed, falling back to ADB: ${err.message}`)
@@ -282,7 +284,7 @@ export function registerInputTools(server: McpServer): void {
         }
 
         await execAdbShell(s, `input tap ${x} ${y}`)
-        return actionOk(`Tapped at (${x}, ${y})`)
+        return actionOk(`Tapped at (${x}, ${y})`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)
@@ -318,7 +320,7 @@ export function registerInputTools(server: McpServer): void {
         if (hasActiveSession(s)) {
           try {
             await swipeViaScrcpy(s, x1, y1, x2, y2, duration)
-            return actionOk(`Swiped from (${x1}, ${y1}) to (${x2}, ${y2}) in ${duration}ms`)
+            return actionOk(`Swiped from (${x1}, ${y1}) to (${x2}, ${y2}) in ${duration}ms`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[swipe] scrcpy failed, falling back to ADB: ${err.message}`)
@@ -326,7 +328,7 @@ export function registerInputTools(server: McpServer): void {
         }
 
         await execAdbShell(s, `input swipe ${x1} ${y1} ${x2} ${y2} ${duration}`)
-        return actionOk(`Swiped from (${x1}, ${y1}) to (${x2}, ${y2}) in ${duration}ms`)
+        return actionOk(`Swiped from (${x1}, ${y1}) to (${x2}, ${y2}) in ${duration}ms`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)
@@ -360,7 +362,7 @@ export function registerInputTools(server: McpServer): void {
         if (hasActiveSession(s)) {
           try {
             await longPressViaScrcpy(s, x, y, duration)
-            return actionOk(`Long pressed at (${x}, ${y}) for ${duration}ms`)
+            return actionOk(`Long pressed at (${x}, ${y}) for ${duration}ms`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[long_press] scrcpy failed, falling back to ADB: ${err.message}`)
@@ -368,7 +370,7 @@ export function registerInputTools(server: McpServer): void {
         }
 
         await execAdbShell(s, `input swipe ${x} ${y} ${x} ${y} ${duration}`)
-        return actionOk(`Long pressed at (${x}, ${y}) for ${duration}ms`)
+        return actionOk(`Long pressed at (${x}, ${y}) for ${duration}ms`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)
@@ -404,7 +406,7 @@ export function registerInputTools(server: McpServer): void {
         if (hasActiveSession(s)) {
           try {
             await swipeViaScrcpy(s, startX, startY, endX, endY, duration)
-            return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`)
+            return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[drag_drop] scrcpy failed, falling back to ADB: ${err.message}`)
@@ -416,12 +418,12 @@ export function registerInputTools(server: McpServer): void {
 
         if (!isNaN(sdkLevel) && sdkLevel >= 26) {
           await execAdbShell(s, `input draganddrop ${startX} ${startY} ${endX} ${endY} ${duration}`)
-          return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`)
+          return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`, "adb")
         }
 
         console.error(`[drag_drop] SDK ${sdkLevel} < 26, using swipe fallback`)
         await execAdbShell(s, `input swipe ${startX} ${startY} ${endX} ${endY} ${duration}`)
-        return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms (swipe fallback)`)
+        return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms (swipe fallback)`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)
@@ -453,7 +455,7 @@ export function registerInputTools(server: McpServer): void {
         if (hasActiveSession(s)) {
           try {
             await inputTextViaScrcpy(s, text)
-            return actionOk(`Typed: "${text}"`)
+            return actionOk(`Typed: "${text}"`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[input_text] scrcpy failed, falling back to ADB: ${err.message}`)
@@ -462,7 +464,7 @@ export function registerInputTools(server: McpServer): void {
 
         const escaped = escapeTextForShell(text)
         await execAdbShell(s, `input text "${escaped}"`)
-        return actionOk(`Typed: "${text}"`)
+        return actionOk(`Typed: "${text}"`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)
@@ -504,7 +506,7 @@ export function registerInputTools(server: McpServer): void {
         if (hasActiveSession(s)) {
           try {
             await keyEventViaScrcpy(s, code)
-            return actionOk(`Sent key event: ${keycode} (${code})`)
+            return actionOk(`Sent key event: ${keycode} (${code})`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[key_event] scrcpy failed, falling back to ADB: ${err.message}`)
@@ -512,7 +514,7 @@ export function registerInputTools(server: McpServer): void {
         }
 
         await execAdbShell(s, `input keyevent ${code}`)
-        return actionOk(`Sent key event: ${keycode} (${code})`)
+        return actionOk(`Sent key event: ${keycode} (${code})`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)
@@ -547,7 +549,7 @@ export function registerInputTools(server: McpServer): void {
         if (hasActiveSession(s)) {
           try {
             await scrollViaScrcpy(s, x, y, dx, dy)
-            return actionOk(`Scrolled at (${x}, ${y}) with delta (${dx}, ${dy})`)
+            return actionOk(`Scrolled at (${x}, ${y}) with delta (${dx}, ${dy})`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[scroll] scrcpy failed, falling back to ADB: ${err.message}`)
@@ -560,7 +562,7 @@ export function registerInputTools(server: McpServer): void {
         const end = scrollSwipeEnd(x, y, dx, dy, distance)
 
         await execAdbShell(s, `input swipe ${x} ${y} ${end.x} ${end.y} ${duration}`)
-        return actionOk(`Scrolled at (${x}, ${y}) with delta (${dx}, ${dy})`)
+        return actionOk(`Scrolled at (${x}, ${y}) with delta (${dx}, ${dy})`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)

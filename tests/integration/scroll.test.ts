@@ -101,23 +101,34 @@ describe("Scroll direction", () => {
     }
   }, 30000)
 
-  /** From the top of Settings: dy=1 moves the rows up, then dy=-1 brings them back down. */
-  async function checkDirection(): Promise<void> {
+  /**
+   * From the top of Settings: dy=1 moves the rows up, then dy=-1 brings them
+   * back down. `source` pins the path: a session whose send fails falls back
+   * to ADB, which would otherwise pass the session case too.
+   */
+  async function checkDirection(source: "scrcpy" | "adb"): Promise<void> {
+    const scroll = async (dy: number): Promise<void> => {
+      const result = expectActionOk(await callTool("scroll", { ...point, dx: 0, dy })) as {
+        source?: string
+      }
+      expect(result.source, `scroll dy=${dy} went through the wrong path`).toBe(source)
+    }
+
     await callTool("app_start", { packageName: `+${SETTINGS_PACKAGE}` })
     const atTop = await settledRows()
 
-    expectActionOk(await callTool("scroll", { ...point, dx: 0, dy: 1 }))
+    await scroll(1)
     const scrolledDown = await settledRows()
     expect(shift(atTop, scrolledDown), "dy=1 should reveal the rows below").toBeLessThan(-MIN_SHIFT_PX)
 
-    expectActionOk(await callTool("scroll", { ...point, dx: 0, dy: -1 }))
+    await scroll(-1)
     const scrolledUp = await settledRows()
     expect(shift(scrolledDown, scrolledUp), "dy=-1 should reveal the rows above").toBeGreaterThan(MIN_SHIFT_PX)
   }
 
   it("scrolls the documented way through the ADB fallback", async () => {
     await stopSessionOrFail()
-    await checkDirection()
+    await checkDirection("adb")
   })
 
   it("scrolls the documented way through a session", async ({ skip }) => {
@@ -126,6 +137,6 @@ describe("Scroll direction", () => {
     // Scroll events are mapped onto the video frame, so a device that cannot
     // produce one (CI's software-rendered emulator) has nothing to check here.
     skip(!session.videoAvailable, "no video stream on this device")
-    await checkDirection()
+    await checkDirection("scrcpy")
   })
 })
