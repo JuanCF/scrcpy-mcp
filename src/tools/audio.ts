@@ -27,6 +27,7 @@ import {
   defaultRecordingPath,
   onAudioHubStopped,
   pcmDurationSeconds,
+  playbackStartupFailure,
   type RecordingSink,
   type PlaybackSink,
   type ClipSink,
@@ -34,6 +35,11 @@ import {
 import { probeBinary } from "../utils/ffmpeg.js"
 
 const playbackSinks = new Map<string, PlaybackSink>()
+
+// How long start_audio_stream watches a new ffplay before reporting it as
+// playing. ffplay rejects bad arguments or a missing audio device well within
+// this, and after it the tool has already answered.
+const PLAYBACK_STARTUP_GRACE_MS = 500
 const clipSinks = new Map<string, ClipSink>()
 
 export interface ActiveRecording {
@@ -574,6 +580,20 @@ export function registerAudioTools(server: McpServer): void {
             isError: true as const,
           }
         }
+        const startupFailure = await playbackStartupFailure(sink, PLAYBACK_STARTUP_GRACE_MS)
+        if (startupFailure) {
+          sink.end()
+          return {
+            content: [{
+              type: "text" as const,
+              text: JSON.stringify({
+                status: "error",
+                message: startupFailure,
+              }, null, 2),
+            }],
+            isError: true as const,
+          }
+        }
         if (!attachAudioSink(s, sink)) {
           sink.end()
           return {
@@ -588,6 +608,15 @@ export function registerAudioTools(server: McpServer): void {
           }
         }
         playbackSinks.set(s, sink)
+        // If ffplay dies later (its audio device goes away, say), drop it so
+        // the next start_audio_stream starts a new one instead of reporting
+        // a stream that is "already playing".
+        void sink.exited.then(() => {
+          if (playbackSinks.get(s) === sink) {
+            playbackSinks.delete(s)
+            detachAudioSink(s, "playback")
+          }
+        })
 
         const structured = {
           status: "playing",

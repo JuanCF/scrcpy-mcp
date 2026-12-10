@@ -30,6 +30,9 @@ import {
   pcmDurationSeconds,
   createRecordingSink,
   createClipSink,
+  createPlaybackSink,
+  playbackArgs,
+  playbackStartupFailure,
   ffmpegHasLibopus,
   classifyFfmpegExit,
 } from "../src/utils/audio.js"
@@ -730,4 +733,87 @@ describe("onAudioHubStopped cleans up every sink type", () => {
     expect(ended).toContain("playback")
     expect(ended).toContain("clip")
   })
+})
+
+describe("playback sink", () => {
+  const originalFfplay = process.env.FFPLAY_PATH
+  const originalSdlDriver = process.env.SDL_AUDIODRIVER
+  let tmpDir: string
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-ffplay-"))
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    if (originalFfplay === undefined) delete process.env.FFPLAY_PATH
+    else process.env.FFPLAY_PATH = originalFfplay
+    if (originalSdlDriver === undefined) delete process.env.SDL_AUDIODRIVER
+    else process.env.SDL_AUDIODRIVER = originalSdlDriver
+  })
+
+  function fakeFfplay(script: string): void {
+    const file = path.join(tmpDir, "ffplay")
+    fs.writeFileSync(file, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    process.env.FFPLAY_PATH = file
+  }
+
+  it("passes the channels as a layout, which ffplay 7+ still accepts", () => {
+    // ffplay 8 rejects `-ac 2` ("Option not found") and exits at once.
+    const args = playbackArgs()
+    expect(args).not.toContain("-ac")
+    expect(args.slice(args.indexOf("-ch_layout"), args.indexOf("-ch_layout") + 2))
+      .toEqual(["-ch_layout", "stereo"])
+  })
+
+  it("is accepted by the installed ffplay", async () => {
+    if (!probeBinary("ffplay")) return
+    // The dummy driver plays nothing, so this runs silently and without a
+    // sound card; argument errors still make ffplay exit at once.
+    process.env.SDL_AUDIODRIVER = "dummy"
+
+    const sink = createPlaybackSink("test-serial")
+    await sink.ready
+    expect(await playbackStartupFailure(sink, 500)).toBeNull()
+    sink.end()
+    await sink.exited
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "reports an ffplay that exits right after starting, with what it said",
+    async () => {
+      fakeFfplay(
+        "echo \"Failed to set value '2' for option 'ac': Option not found\" >&2\nexit 1"
+      )
+      const sink = createPlaybackSink("test-serial")
+      await sink.ready
+
+      const failure = await playbackStartupFailure(sink, 2000)
+      expect(failure).toContain("exited right after starting (exit code 1)")
+      expect(failure).toContain("Option not found")
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "treats a clean exit before any input ended as a failure too",
+    async () => {
+      fakeFfplay("exit 0")
+      const sink = createPlaybackSink("test-serial")
+      await sink.ready
+      expect(await playbackStartupFailure(sink, 2000)).toContain("exit code 0")
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "reports nothing while ffplay keeps running",
+    async () => {
+      fakeFfplay("exec sleep 5")
+      const sink = createPlaybackSink("test-serial")
+      await sink.ready
+      expect(await playbackStartupFailure(sink, 200)).toBeNull()
+      sink.end()
+      await sink.exited
+      expect(sink.exit).not.toBeNull()
+    }
+  )
 })

@@ -164,6 +164,9 @@ export const AUDIO_STREAM_CONFIG_ERROR = 0x00000001
 /** Raw capture format, fixed by the server's AudioConfig. */
 export const AUDIO_SAMPLE_RATE = 48000
 export const AUDIO_CHANNELS = 2
+// The same two channels as an FFmpeg channel layout, for ffplay: FFmpeg 7+
+// dropped the raw demuxers' `channels` option, so ffplay rejects `-ac 2`.
+export const AUDIO_CHANNEL_LAYOUT = "stereo"
 export const AUDIO_SAMPLE_FORMAT = "s16le"
 export const AUDIO_BYTES_PER_SAMPLE = 2
 
