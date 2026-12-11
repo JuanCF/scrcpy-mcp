@@ -4,7 +4,7 @@ import {
   parcelException,
   formatParcelException,
 } from "../src/tools/clipboard.js"
-import { clipboardMayBeTruncated } from "../src/utils/scrcpy.js"
+import { clipboardMayBeTruncated, clipboardReadDelay } from "../src/utils/scrcpy.js"
 import { SCRCPY_CLIPBOARD_TEXT_MAX_BYTES } from "../src/utils/constants.js"
 
 // Verbatim output of `service call clipboard 2` on a Samsung SM-S918B
@@ -116,5 +116,20 @@ describe("clipboardMayBeTruncated", () => {
     const multibyte = "é".repeat(Math.ceil((cap - 3) / 2))
     expect(multibyte.length).toBeLessThan(cap - 3)
     expect(clipboardMayBeTruncated(multibyte)).toBe(true)
+  })
+})
+
+describe("clipboardReadDelay", () => {
+  it("reads at once when nothing was sent", () => {
+    expect(clipboardReadDelay(undefined, 5000)).toBe(0)
+  })
+
+  // Samsung Internet on a Galaxy A04e wrote the copied link 240-490 ms after
+  // the tap on Copy; a read sent 6 ms after the tap got no answer.
+  it("waits until 1 s after the last input, so the app has written the clipboard", () => {
+    expect(clipboardReadDelay(1000, 1006)).toBe(994)
+    expect(clipboardReadDelay(1000, 1500)).toBe(500)
+    expect(clipboardReadDelay(1000, 2000)).toBe(0)
+    expect(clipboardReadDelay(1000, 60_000)).toBe(0)
   })
 })

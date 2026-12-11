@@ -232,7 +232,7 @@ Where the device's sound ends up depends on `audioSource` and `audioDup` (sessio
 
 | Tool | Description |
 |------|-------------|
-| `screenshot` | Capture the screen and return it as an image. ~33ms with scrcpy, ~500ms via ADB. With a session, right after an input it waits for the screen to settle (at most 2 s) |
+| `screenshot` | Capture the screen and return it as an image. ~33ms with scrcpy, ~500ms via ADB. With a session, right after an input it waits for the screen to settle (at most 2 s over USB, 3 s over Wi-Fi) |
 | `screen_record_start` | Start recording the screen to a file on the device |
 | `screen_record_stop` | Stop recording and optionally pull the file to the host |
 

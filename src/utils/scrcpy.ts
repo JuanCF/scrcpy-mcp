@@ -3,7 +3,7 @@ import * as net from "net"
 import * as path from "path"
 import { StringDecoder } from "string_decoder"
 import * as fs from "fs"
-import { execAdb, execAdbShell, resolveSerial, getScreenSize } from "./adb.js"
+import { execAdb, execAdbShell, resolveSerial, getScreenSize, isNetworkTransport } from "./adb.js"
 import { findFfmpeg } from "./ffmpeg.js"
 import { launcherEnabled, pushLauncher } from "./launcher.js"
 import { createSpsScanner, FrameSize } from "./h264.js"
@@ -255,9 +255,27 @@ export function changesScreen(message: Buffer): boolean {
 // the first frame after an input can take over 600 ms to arrive, so with
 // video the screen is never taken as settled before a frame has arrived since
 // the input.
-const SETTLE_QUIET_MS = 600
-const SETTLE_MAX_MS = 2000
+//
+// Over Wi-Fi that is not enough: frames of the screen from before the input
+// keep arriving in bursts after it, and the change itself showed up to 1.45 s
+// after a Home press (A04e, 5 trials). A burst of old frames counted as the
+// input's first effect, and the screen was taken as settled 600 ms after it,
+// before the change arrived (1 trial in 5). On a network transport the quiet
+// time is 1 s and the cap 3 s: then all 5 trials, and 15 more on the device,
+// gave the new screen.
+export interface SettleTiming {
+  quietMs: number
+  maxMs: number
+}
+
+export const USB_SETTLE: SettleTiming = { quietMs: 600, maxMs: 2000 }
+export const NETWORK_SETTLE: SettleTiming = { quietMs: 1000, maxMs: 3000 }
 const BUSY_FRAME_GAP_MS = 80
+
+/** The settle timing for a session's transport. Exported for tests. */
+export function settleTiming(session: Pick<ScrcpySession, "networkTransport">): SettleTiming {
+  return session.networkTransport ? NETWORK_SETTLE : USB_SETTLE
+}
 
 /**
  * The longest gap between two frames that still means the screen is being
@@ -291,26 +309,27 @@ export function recordFrameTiming(
 
 /**
  * How long to wait before the screen can be taken as settled after the last
- * input: SETTLE_QUIET_MS after the input or the last busy frame since it,
- * whichever is later, and never more than SETTLE_MAX_MS after the input (a
+ * input: timing.quietMs after the input or the last busy frame since it,
+ * whichever is later, and never more than timing.maxMs after the input (a
  * video or an animation never settles). With video, not before a frame has
  * arrived since the input. 0 when there is nothing to wait for. Exported for
  * tests.
  */
 export function settleDelay(
   session: Pick<ScrcpySession, "lastInputAt" | "lastBusyFrameAt" | "awaitingFrame" | "videoAvailable">,
-  now: number
+  now: number,
+  timing: SettleTiming = USB_SETTLE
 ): number {
   const input = session.lastInputAt
   if (input === undefined) return 0
-  const limit = input + SETTLE_MAX_MS
+  const limit = input + timing.maxMs
   if (session.videoAvailable === true && session.awaitingFrame) {
     return Math.max(0, limit - now)
   }
   const busy = session.lastBusyFrameAt !== undefined && session.lastBusyFrameAt > input
     ? session.lastBusyFrameAt
     : input
-  const readyAt = Math.min(busy + SETTLE_QUIET_MS, limit)
+  const readyAt = Math.min(busy + timing.quietMs, limit)
   return Math.max(0, readyAt - now)
 }
 
@@ -320,7 +339,7 @@ export async function waitForScreenToSettle(serial: string): Promise<number> {
   for (;;) {
     const session = sessions.get(serial)
     if (!session) break
-    const delay = settleDelay(session, Date.now())
+    const delay = settleDelay(session, Date.now(), settleTiming(session))
     if (delay <= 0) break
     await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 50)))
   }
@@ -367,24 +386,55 @@ export function clipboardMayBeTruncated(text: string): boolean {
   return Buffer.byteLength(text, "utf8") >= SCRCPY_CLIPBOARD_TEXT_MAX_BYTES - 3
 }
 
+// An app writes the clipboard a moment after the tap on its Copy button:
+// 240-490 ms later in Samsung Internet on a Galaxy A04e. A read sent right
+// after the tap got the clipboard from before it, or, when that was empty, no
+// answer at all: the server answers GET_CLIPBOARD only when the clipboard
+// holds text. So a read waits until CLIPBOARD_AFTER_INPUT_MS after the last
+// input, and the request is sent again every CLIPBOARD_RESEND_MS until an
+// answer comes.
+const CLIPBOARD_AFTER_INPUT_MS = 1000
+const CLIPBOARD_RESEND_MS = 500
+
+/** How long a clipboard read waits before asking, after the last input. Exported for tests. */
+export function clipboardReadDelay(lastInputAt: number | undefined, now: number): number {
+  if (lastInputAt === undefined) return 0
+  return Math.max(0, lastInputAt + CLIPBOARD_AFTER_INPUT_MS - now)
+}
+
 export async function getClipboardViaScrcpy(
   serial: string,
   timeout = 5000
 ): Promise<string | null> {
-  const session = getSession(serial)
-  if (!session || !session.controlSocket || session.controlSocket.destroyed) {
-    throw new Error(`No active scrcpy session for device ${serial}`)
+  const active = (): ScrcpySession => {
+    const session = getSession(serial)
+    if (!session || !session.controlSocket || session.controlSocket.destroyed) {
+      throw new Error(`No active scrcpy session for device ${serial}`)
+    }
+    return session
   }
+
+  // An input sent during the wait moves the deadline; a session restarted
+  // during it is the one the request goes to, so the reply is read from it.
+  let delay = clipboardReadDelay(active().lastInputAt, Date.now())
+  while (delay > 0) {
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    delay = clipboardReadDelay(active().lastInputAt, Date.now())
+  }
+  const session = active()
 
   session.clipboardContent = null
 
   const msg = serializeGetClipboard(CLIPBOARD_COPY_KEY_NONE)
-  sendControlMessage(serial, msg)
-
   const startTime = Date.now()
+  let nextSend = 0
   while (Date.now() - startTime < timeout) {
     if (session.clipboardContent !== null) {
       return session.clipboardContent
+    }
+    if (Date.now() - startTime >= nextSend) {
+      sendControlMessage(serial, msg)
+      nextSend += CLIPBOARD_RESEND_MS
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
@@ -493,6 +543,8 @@ export interface ScrcpySession {
   awaitingFrame?: boolean
   /** When the last frame arrived close behind another one: the screen was being redrawn. */
   lastBusyFrameAt?: number
+  /** The device is reached over the network (adb Wi-Fi), not USB. */
+  networkTransport?: boolean
 }
 
 const sessions: Map<string, ScrcpySession> = new Map()
@@ -2223,6 +2275,7 @@ async function openSession(
     // callers work in (matching ui_dump / ui_find_element / `input tap`), and
     // is independent of the video stream — read it up front so it is available
     // even if the video stream never comes up.
+    const networkTransport = await isNetworkTransport(s)
     let nativeSize: { width: number; height: number } | null = null
     try {
       nativeSize = await getScreenSize(s)
@@ -2345,6 +2398,7 @@ async function openSession(
       clipboardContent: null,
       options,
       viewerProcess: null,
+      networkTransport,
     }
 
     const currentSession = session
