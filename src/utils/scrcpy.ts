@@ -242,12 +242,25 @@ const SETTLE_QUIET_MS = 400
 const SETTLE_MAX_MS = 2000
 const BUSY_FRAME_GAP_MS = 80
 
+/**
+ * The longest gap between two frames that still means the screen is being
+ * redrawn. A low max_fps spaces even an animation's frames out (200 ms at
+ * 5 fps), past the encoder's refinement frames: then every frame counts as
+ * busy, so screenshots wait for the frames to stop (or the 2 s cap) instead of
+ * returning in the middle of an animation. Exported for tests.
+ */
+export function busyFrameGap(maxFps?: number): number {
+  if (!maxFps || maxFps <= 0) return BUSY_FRAME_GAP_MS
+  return Math.max(BUSY_FRAME_GAP_MS, Math.ceil(1500 / maxFps))
+}
+
 /** Note a decoded frame's arrival, to tell when the screen is being redrawn. Exported for tests. */
 export function recordFrameTiming(
   session: Pick<ScrcpySession, "lastFrameAt" | "lastBusyFrameAt">,
-  now: number
+  now: number,
+  busyGapMs = BUSY_FRAME_GAP_MS
 ): void {
-  if (session.lastFrameAt !== undefined && now - session.lastFrameAt <= BUSY_FRAME_GAP_MS) {
+  if (session.lastFrameAt !== undefined && now - session.lastFrameAt <= busyGapMs) {
     session.lastBusyFrameAt = now
   }
   session.lastFrameAt = now
@@ -691,9 +704,10 @@ function startVideoStream(
   // The size a restarted decoder's frames have, until its first frame tells
   // the listeners.
   let resizedTo: FrameSize | null = null
+  const busyGap = busyFrameGap(session.options.maxFps)
   const onFrame = (): void => {
     const now = Date.now()
-    recordFrameTiming(session, now)
+    recordFrameTiming(session, now, busyGap)
     if (resizedTo) {
       const size = resizedTo
       resizedTo = null

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import {
+  busyFrameGap,
   changesScreen,
   recordFrameTiming,
   serializeGetClipboard,
@@ -44,6 +45,21 @@ describe("recordFrameTiming", () => {
     for (const at of [1000, 1100, 1200, 1300]) recordFrameTiming(session, at)
     expect(session.lastFrameAt).toBe(1300)
     expect(session.lastBusyFrameAt).toBeUndefined()
+  })
+})
+
+describe("busyFrameGap", () => {
+  it("keeps the default for the usual frame rates", () => {
+    expect(busyFrameGap()).toBe(80)
+    expect(busyFrameGap(30)).toBe(80)
+    expect(busyFrameGap(60)).toBe(80)
+  })
+
+  it("widens for a low max_fps so an animation still counts as busy", () => {
+    expect(busyFrameGap(5)).toBe(300)
+    const session: { lastFrameAt?: number; lastBusyFrameAt?: number } = {}
+    for (const at of [1000, 1200, 1400]) recordFrameTiming(session, at, busyFrameGap(5))
+    expect(session.lastBusyFrameAt).toBe(1400)
   })
 })
 
