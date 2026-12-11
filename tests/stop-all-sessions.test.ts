@@ -50,4 +50,12 @@ describe("stopAllSessions", () => {
   it("returns at once when nothing is running or starting", async () => {
     await expect(stopAllSessions()).resolves.toBeUndefined()
   })
+
+  it("refuses a session start once it has begun", async () => {
+    await stopAllSessions()
+    resolveSerial.mockClear()
+
+    await expect(startSession("late-device")).rejects.toThrow("shutting down")
+    expect(resolveSerial).not.toHaveBeenCalled()
+  })
 })
