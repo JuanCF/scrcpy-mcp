@@ -367,24 +367,55 @@ export function clipboardMayBeTruncated(text: string): boolean {
   return Buffer.byteLength(text, "utf8") >= SCRCPY_CLIPBOARD_TEXT_MAX_BYTES - 3
 }
 
+// An app writes the clipboard a moment after the tap on its Copy button:
+// 240-490 ms later in Samsung Internet on a Galaxy A04e. A read sent right
+// after the tap got the clipboard from before it, or, when that was empty, no
+// answer at all: the server answers GET_CLIPBOARD only when the clipboard
+// holds text. So a read waits until CLIPBOARD_AFTER_INPUT_MS after the last
+// input, and the request is sent again every CLIPBOARD_RESEND_MS until an
+// answer comes.
+const CLIPBOARD_AFTER_INPUT_MS = 1000
+const CLIPBOARD_RESEND_MS = 500
+
+/** How long a clipboard read waits before asking, after the last input. Exported for tests. */
+export function clipboardReadDelay(lastInputAt: number | undefined, now: number): number {
+  if (lastInputAt === undefined) return 0
+  return Math.max(0, lastInputAt + CLIPBOARD_AFTER_INPUT_MS - now)
+}
+
 export async function getClipboardViaScrcpy(
   serial: string,
   timeout = 5000
 ): Promise<string | null> {
-  const session = getSession(serial)
-  if (!session || !session.controlSocket || session.controlSocket.destroyed) {
-    throw new Error(`No active scrcpy session for device ${serial}`)
+  const active = (): ScrcpySession => {
+    const session = getSession(serial)
+    if (!session || !session.controlSocket || session.controlSocket.destroyed) {
+      throw new Error(`No active scrcpy session for device ${serial}`)
+    }
+    return session
   }
+
+  // An input sent during the wait moves the deadline; a session restarted
+  // during it is the one the request goes to, so the reply is read from it.
+  let delay = clipboardReadDelay(active().lastInputAt, Date.now())
+  while (delay > 0) {
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    delay = clipboardReadDelay(active().lastInputAt, Date.now())
+  }
+  const session = active()
 
   session.clipboardContent = null
 
   const msg = serializeGetClipboard(CLIPBOARD_COPY_KEY_NONE)
-  sendControlMessage(serial, msg)
-
   const startTime = Date.now()
+  let nextSend = 0
   while (Date.now() - startTime < timeout) {
     if (session.clipboardContent !== null) {
       return session.clipboardContent
+    }
+    if (Date.now() - startTime >= nextSend) {
+      sendControlMessage(serial, msg)
+      nextSend += CLIPBOARD_RESEND_MS
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
