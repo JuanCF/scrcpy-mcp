@@ -15,14 +15,14 @@ vi.mock("../src/utils/adb.js", async (importOriginal) => ({
   }),
 }))
 
-const { closeSession } = await import("../src/utils/scrcpy.js")
+const { closeSession, serverKillCommand } = await import("../src/utils/scrcpy.js")
 type Session = Parameters<typeof closeSession>[1]
 
 describe("closeSession", () => {
   // Claude Code sends SIGKILL 0.5 s after SIGINT. Over Wi-Fi killing the
   // device server took longer than that, so the port forwarding, removed only
   // after it, was left behind in the host's adb server.
-  it("removes the port forwarding before waiting on the device", async () => {
+  it("removes the port forwarding before killing the device server", async () => {
     const session = { serial: "192.168.68.132:5555", scid: 0x1234 } as unknown as Session
     const closing = closeSession(session.serial, session)
 
@@ -31,5 +31,7 @@ describe("closeSession", () => {
 
     releaseKill.fn()
     await closing
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toBe(`shell ${serverKillCommand(0x1234)}`)
   })
 })
