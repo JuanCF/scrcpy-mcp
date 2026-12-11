@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { execAdb, execAdbRaw, execAdbShell, resolveSerial } from "../utils/adb.js"
 import { ADB_PATH } from "../utils/constants.js"
-import { getSession, getLatestFrame } from "../utils/scrcpy.js"
+import { getSession, getLatestFrame, waitForScreenToSettle } from "../utils/scrcpy.js"
 import { describeExit, earlyExit, outputTail, type ProcessExit } from "../utils/process.js"
 
 interface RecordingSession {
@@ -115,7 +115,7 @@ export function registerVisionTools(server: McpServer) {
   server.registerTool(
     "screenshot",
     {
-      description: "Take a screenshot of the Android device screen. Returns the image as base64.",
+      description: "Take a screenshot of the Android device screen. Returns the image as base64. Right after an input (tap, key, text, rotation, app start) it first waits for the screen to settle, at most 2 s, so the image shows the result of that input.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
       },
@@ -135,6 +135,7 @@ export function registerVisionTools(server: McpServer) {
 
       const session = getSession(s);
       if (session && session.controlSocket && !session.controlSocket.destroyed) {
+        await waitForScreenToSettle(s);
         const frame = getLatestFrame(s);
         if (frame && frame.length > 0) {
           return {

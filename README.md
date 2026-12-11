@@ -221,7 +221,7 @@ Where the device's sound ends up depends on `audioSource` and `audioDup` (sessio
 | `device_info` | Get model, Android version, screen size, SDK level, battery |
 | `screen_on` | Wake the device screen |
 | `screen_off` | Turn the screen off |
-| `rotate_device` | Rotate the screen (requires active session) |
+| `rotate_device` | Rotate the screen (requires active session). Returns once the screen has turned |
 | `expand_notifications` | Pull down the notification panel (requires active session) |
 | `expand_settings` | Pull down the quick settings panel (requires active session) |
 | `collapse_panels` | Collapse notification/settings panels (requires active session) |
@@ -232,7 +232,7 @@ Where the device's sound ends up depends on `audioSource` and `audioDup` (sessio
 
 | Tool | Description |
 |------|-------------|
-| `screenshot` | Capture the screen and return it as an image. ~33ms with scrcpy, ~500ms via ADB. |
+| `screenshot` | Capture the screen and return it as an image. ~33ms with scrcpy, ~500ms via ADB. Right after an input it waits for the screen to settle (at most 2 s) |
 | `screen_record_start` | Start recording the screen to a file on the device |
 | `screen_record_stop` | Stop recording and optionally pull the file to the host |
 
