@@ -93,9 +93,21 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
   // screenrecord's answer depends on the path, like the real one: a missing
   // directory fails at once, anything else records until killed.
   // `adb pull` writes the target, so a pulled recording can be checked.
+  // screen_record_stop's device-side stop (pgrep, kill -INT) succeeds, and
+  // its check then finds screenrecord gone.
   const fakeAdb = [
     "#!/bin/sh",
     'if [ "$3" = pull ]; then case "$5" in *slow-fail*) sleep 3; exit 1;; esac; echo recording > "$5" || exit 1; exit 0; fi',
+    'if [ "$3" = shell ]; then case "$4" in',
+    '  *"pgrep -f"*"/pgrep-error/"*) pgrep() { return 2; }; eval "$4"; exit $?;;',
+    '  *"pgrep -f"*"/poll-error/"*"echo running"*) pgrep() { return 2; }; eval "$4"; exit $?;;',
+    '  *"pgrep -f"*"/poll-error/"*) pgrep() { return 1; }; eval "$4"; exit $?;;',
+    '  *"pgrep -f"*"/slow-stop/"*"echo running"*) echo done; exit 0;;',
+    '  *"pgrep -f"*"/slow-stop/"*) sleep 1; exit 0;;',
+    '  *"pgrep -f"*"/stop-error/"*) exit 1;;',
+    '  *"pgrep -f"*"echo running"*) echo done; exit 0;;',
+    '  *"pgrep -f"*) exit 0;;',
+    'esac; fi',
     'for last; do :; done',
     'case "$last" in',
     '  /missing/*) echo "Unable to open \'$last\': No such file or directory" >&2; exit 1;;',
@@ -272,5 +284,49 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
     const retried = await stopHandler({ serial: "FAKE10", pullToHost: true, localPath })
     expect(retried.structuredContent?.success).toBe(true)
     expect(retried.content[0].text).toContain(`Recording stopped; saved to ${localPath}`)
+  })
+
+  it("refuses a new recording until the previous device-side stop finishes", async () => {
+    await handler({ serial: "FAKE12", remotePath: "/slow-stop/rec.mp4" })
+    const stopping = stopHandler({ serial: "FAKE12" })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const refused = await handler({ serial: "FAKE12", remotePath: "/slow-stop/rec.mp4" })
+    expect(refused.structuredContent?.success).toBe(false)
+    expect(refused.content[0].text).toContain("still stopping")
+    expect((await stopping).structuredContent?.success).toBe(true)
+
+    const started = await handler({ serial: "FAKE12", remotePath: "/sdcard/restarted.mp4" })
+    expect(started.structuredContent?.success).toBe(true)
+    await stopHandler({ serial: "FAKE12" })
+  })
+
+  it("preserves the completion warning when a failed pull is retried", async () => {
+    await handler({ serial: "FAKE13", remotePath: "/stop-error/rec.mp4" })
+    const unwritable = path.join(tmpDir, "no-such-dir", "unfinished.mp4")
+    const failed = await stopHandler({ serial: "FAKE13", pullToHost: true, localPath: unwritable })
+    expect(failed.isError).toBe(true)
+    expect(failed.content[0].text).toContain("could not confirm that screenrecord finished writing")
+    expect(failed.content[0].text).toContain("may not play")
+    expect(failed.content[0].text).not.toContain("within 10 s")
+
+    const localPath = path.join(tmpDir, "retried-unfinished.mp4")
+    const retried = await stopHandler({ serial: "FAKE13", pullToHost: true, localPath })
+    expect(retried.structuredContent?.success).toBe(true)
+    expect(retried.content[0].text).toContain("may not play")
+    expect(retried.content[0].text).toContain(`saved to ${localPath}`)
+  })
+
+  it("warns when the device process lookup or status poll fails", async () => {
+    for (const [serial, remotePath] of [
+      ["FAKE14", "/pgrep-error/rec.mp4"],
+      ["FAKE15", "/poll-error/rec.mp4"],
+    ]) {
+      await handler({ serial, remotePath })
+      const stopped = await stopHandler({ serial })
+      expect(stopped.structuredContent?.success).toBe(true)
+      expect(stopped.content[0].text).toContain("could not confirm that screenrecord finished writing")
+      expect(stopped.content[0].text).toContain("may not play")
+    }
   })
 })
