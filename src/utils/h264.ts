@@ -149,18 +149,23 @@ export function parseSpsSize(nal: Buffer): FrameSize | null {
 }
 
 function trailingZeros(data: Buffer): number {
-  const length = data.length
-  if (length >= 2 && data[length - 2] === 0x00 && data[length - 1] === 0x00) return 2
-  if (length >= 1 && data[length - 1] === 0x00) return 1
-  return 0
+  // Up to three: a four-byte start code split after its zeros must reach the
+  // next chunk whole, so the stream handed over from an SPS starts with it.
+  let count = 0
+  while (count < 3 && count < data.length && data[data.length - 1 - count] === 0x00) count++
+  return count
 }
 
 /**
  * Watch an Annex B H.264 byte stream for sequence parameter sets and report the
  * picture size of each one. Chunks may split the stream anywhere, including
- * inside a start code or inside the SPS itself.
+ * inside a start code or inside the SPS itself. With the size comes the stream
+ * from the SPS's start code to the end of the chunk, which can begin in an
+ * earlier chunk: a decoder fed from there starts at the SPS.
  */
-export function createSpsScanner(onSps: (size: FrameSize) => void): (chunk: Buffer) => void {
+export function createSpsScanner(
+  onSps: (size: FrameSize, fromSps: Buffer) => void
+): (chunk: Buffer) => void {
   let pending: Buffer = EMPTY
 
   return (chunk: Buffer): void => {
@@ -173,10 +178,12 @@ export function createSpsScanner(onSps: (size: FrameSize) => void): (chunk: Buff
     while (position < data.length) {
       const startCode = data.indexOf(START_CODE, position)
       if (startCode === -1) break
+      // A four-byte start code is the three-byte one after a zero byte.
+      const from = startCode > 0 && data[startCode - 1] === 0 ? startCode - 1 : startCode
 
       const header = startCode + START_CODE.length
       if (header >= data.length) {
-        keepFrom = startCode
+        keepFrom = from
         break
       }
       position = header
@@ -184,13 +191,13 @@ export function createSpsScanner(onSps: (size: FrameSize) => void): (chunk: Buff
 
       const next = data.indexOf(START_CODE, header)
       if (next === -1 && data.length - header < MAX_SPS_BYTES) {
-        keepFrom = startCode
+        keepFrom = from
         break
       }
 
       const end = next === -1 ? header + MAX_SPS_BYTES : next
       const size = parseSpsSize(data.subarray(header, end))
-      if (size) onSps(size)
+      if (size) onSps(size, Buffer.from(data.subarray(from)))
     }
 
     pending = keepFrom < data.length ? Buffer.from(data.subarray(keepFrom)) : EMPTY

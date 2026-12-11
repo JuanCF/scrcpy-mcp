@@ -389,13 +389,15 @@ function isLandscape(size: FrameSize): boolean {
 // other way from the header. scrcpy 3.x writes its header once, so a rotation
 // between the header and the first encoded frame leaves the header stale, and
 // the SPS is then the only record of the size the server really uses.
+// onChange, when given, gets each change with the stream from the new SPS on.
 // Exported for tests.
 export function trackFrameSize(
-  session: Pick<ScrcpySession, "serial" | "screenSize" | "frameSize">
+  session: Pick<ScrcpySession, "serial" | "screenSize" | "frameSize">,
+  onChange?: (size: FrameSize, fromSps: Buffer) => void
 ): (chunk: Buffer) => void {
   let streamSize: FrameSize | null = null
 
-  return createSpsScanner((size) => {
+  return createSpsScanner((size, fromSps) => {
     const changed = streamSize === null
       ? isLandscape(size) !== isLandscape(session.frameSize)
       : streamSize.width !== size.width || streamSize.height !== size.height
@@ -408,17 +410,22 @@ export function trackFrameSize(
       `[scrcpy] [${session.serial}] Frame size changed to ${size.width}x${size.height}, ` +
         `native size ${session.screenSize.width}x${session.screenSize.height}`
     )
+    onChange?.(size, fromSps)
   })
 }
 
-function startVideoStream(
+/**
+ * Start an ffmpeg that decodes the H.264 stream into the JPEG frames behind
+ * screenshots and the MJPEG stream. onFrame runs for every frame; onEnd when
+ * it cannot start or exits with an error. A decoder that has been replaced
+ * (session.videoProcess no longer points at it) is ignored from then on.
+ */
+function spawnDecoder(
   session: ScrcpySession,
-  videoSocket: net.Socket,
-  initialData?: Buffer
-): Promise<void> {
-  const ffmpegPath = findFfmpeg()
-  
-  const ffmpeg = spawn(ffmpegPath, [
+  onFrame: () => void,
+  onEnd: () => void
+): ChildProcess {
+  const ffmpeg = spawn(findFfmpeg(), [
     // Keep stderr to genuine errors only: drop the startup banner, the
     // input/output/stream-mapping dump, warnings, and the repeating
     // "frame= …" progress lines. Real decode/encode errors still surface.
@@ -436,30 +443,11 @@ function startVideoStream(
     "pipe:1",
   ])
 
-  session.videoProcess = ffmpeg
-  session.videoSocket = videoSocket
-
   let jpegBuffer = Buffer.alloc(0)
-  let firstFrameReceived = false
-  let resolveFirstFrame: (() => void) | null = null
-
-  const firstFramePromise = new Promise<void>((resolve) => {
-    resolveFirstFrame = resolve
-  })
-
-  // Timeout: if no frame arrives within 10 seconds, resolve anyway
-  // (session is still usable for non-vision tools)
-  const firstFrameTimeout = setTimeout(() => {
-    if (!firstFrameReceived) {
-      const msg = `[scrcpy] [${session.serial}] Timeout waiting for` +
-        ` first video frame, proceeding without it`
-      console.error(msg)
-      firstFrameReceived = true
-      resolveFirstFrame?.()
-    }
-  }, 10000)
 
   ffmpeg.stdout?.on("data", (chunk: Buffer) => {
+    // A replaced decoder can still flush frames of the old size.
+    if (session.videoProcess !== ffmpeg) return
     jpegBuffer = Buffer.concat([jpegBuffer, chunk])
 
     if (jpegBuffer.length > MAX_JPEG_BUFFER_SIZE) {
@@ -467,7 +455,7 @@ function startVideoStream(
       jpegBuffer = Buffer.alloc(0)
       return
     }
-    
+
     let soiIdx = -1
     for (let i = 0; i < jpegBuffer.length - 1; i++) {
       if (jpegBuffer.readUInt16BE(i) === JPEG_SOI) {
@@ -501,18 +489,7 @@ function startVideoStream(
       session.frameBuffer = Buffer.from(frame)
       jpegBuffer = jpegBuffer.subarray(eoiIdx + 2)
 
-      // Signal that the first frame has been received. This ensures the
-      // scrcpy server's PositionMapper (set via onNewVirtualDisplay) is
-      // initialized before we send any touch events, preventing the
-      // server from silently discarding them due to a size mismatch.
-      if (!firstFrameReceived) {
-        firstFrameReceived = true
-        clearTimeout(firstFrameTimeout)
-        const msg = `[scrcpy] [${session.serial}]` +
-          ` First video frame received, session fully ready`
-        console.error(msg)
-        resolveFirstFrame?.()
-      }
+      onFrame()
     }
   })
 
@@ -524,36 +501,121 @@ function startVideoStream(
   // NOT tear down the video socket. The socket's "data" handler keeps draining
   // bytes (discarding them once ffmpeg is gone), which keeps the scrcpy server
   // alive so the control socket — and therefore input tools like tap/text/key —
-  // continue to work. Only screenshots/video are lost. The first-frame promise
-  // is resolved (not rejected) so the session is reported as usable.
+  // continue to work. Only screenshots/video are lost.
   ffmpeg.on("error", (err: Error) => {
     console.error(`[scrcpy] ffmpeg error for ${session.serial}:`, err.message)
+    if (session.videoProcess !== ffmpeg) return
     session.frameBuffer = null
     session.videoProcess = null
-    if (!firstFrameReceived) {
-      firstFrameReceived = true
-      clearTimeout(firstFrameTimeout)
-      resolveFirstFrame?.()
-    }
+    onEnd()
   })
 
   ffmpeg.on("exit", (code: number | null) => {
-    // stopSession detaches the decoder before stopping it; its exit (an error
-    // code, since closing the input cuts the stream short) is then expected.
-    const stoppedOnPurpose = session.videoProcess !== ffmpeg
-    if (!stoppedOnPurpose) session.videoProcess = null
+    // stopSession and a restart detach the decoder before stopping it; its
+    // exit (an error code, since closing the input cuts the stream short) is
+    // then expected.
+    if (session.videoProcess !== ffmpeg) return
+    session.videoProcess = null
     if (code !== 0 && code !== null) {
-      if (!stoppedOnPurpose) {
-        console.error(`[scrcpy] ffmpeg exited with code ${code} for ${session.serial}`)
-      }
+      console.error(`[scrcpy] ffmpeg exited with code ${code} for ${session.serial}`)
       session.frameBuffer = null
-      if (!firstFrameReceived) {
-        firstFrameReceived = true
-        clearTimeout(firstFrameTimeout)
-        resolveFirstFrame?.()
-      }
+      onEnd()
     }
   })
+
+  ffmpeg.stdin?.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EPIPE") {
+      console.error(`[scrcpy] ffmpeg stdin EPIPE for ${session.serial}`)
+    } else {
+      console.error(`[scrcpy] ffmpeg stdin error for ${session.serial}:`, err.message)
+    }
+  })
+
+  return ffmpeg
+}
+
+function writeToDecoder(decoder: ChildProcess | null, data: Buffer): void {
+  if (!decoder?.stdin || decoder.stdin.destroyed) return
+  try { decoder.stdin.write(data) } catch { /* EPIPE handled in spawnDecoder */ }
+}
+
+function startVideoStream(
+  session: ScrcpySession,
+  videoSocket: net.Socket,
+  initialData?: Buffer
+): Promise<void> {
+  let firstFrameReceived = false
+  let resolveFirstFrame: (() => void) | null = null
+
+  const firstFramePromise = new Promise<void>((resolve) => {
+    resolveFirstFrame = resolve
+  })
+
+  // Resolved, not rejected, when no frame comes: the session is still usable
+  // for input and other non-vision tools.
+  const markReady = (): void => {
+    if (firstFrameReceived) return
+    firstFrameReceived = true
+    clearTimeout(firstFrameTimeout)
+    resolveFirstFrame?.()
+  }
+
+  // Timeout: if no frame arrives within 10 seconds, resolve anyway
+  const firstFrameTimeout = setTimeout(() => {
+    if (!firstFrameReceived) {
+      const msg = `[scrcpy] [${session.serial}] Timeout waiting for` +
+        ` first video frame, proceeding without it`
+      console.error(msg)
+      markReady()
+    }
+  }, 10000)
+
+  // The first frame also means the scrcpy server's PositionMapper (set via
+  // onNewVirtualDisplay) is initialized, so touch events sent from now on are
+  // not silently discarded for a size mismatch.
+  const onFrame = (): void => {
+    if (firstFrameReceived) return
+    console.error(`[scrcpy] [${session.serial}] First video frame received, session fully ready`)
+    markReady()
+  }
+
+  session.videoProcess = spawnDecoder(session, onFrame, markReady)
+  session.videoSocket = videoSocket
+
+  // On rotation the server restarts its encoder at the new size. ffmpeg cannot
+  // change the size of the JPEGs it encodes mid-stream, so it would squash
+  // every later frame into the first size. A new decoder is started at the new
+  // SPS instead. Runs on every chunk whether or not a decoder is alive: input
+  // keeps working without one, and it needs the current frame size to do so.
+  const change: { fromSps: Buffer | null } = { fromSps: null }
+  const scanFrameSize = trackFrameSize(session, (_size, fromSps) => {
+    change.fromSps = fromSps
+  })
+
+  const restartDecoder = (fromSps: Buffer): void => {
+    const previous = session.videoProcess
+    if (!previous) return
+    // Until the new decoder's first frame, screenshots fall back to adb
+    // instead of returning the last frame of the old orientation.
+    session.frameBuffer = null
+    const next = spawnDecoder(session, onFrame, markReady)
+    session.videoProcess = next
+    stopDecoder(previous)
+    writeToDecoder(next, fromSps)
+  }
+
+  // Feed the raw H.264 stream into the decoder. (The native scrcpy viewer
+  // window, when open, runs its own independent server and does not read
+  // from here.)
+  const feed = (chunk: Buffer): void => {
+    change.fromSps = null
+    scanFrameSize(chunk)
+    if (change.fromSps) {
+      restartDecoder(change.fromSps)
+      return
+    }
+    writeToDecoder(session.videoProcess, chunk)
+  }
 
   videoSocket.on("error", (err: Error) => {
     console.error(`[scrcpy] Video socket error for ${session.serial}:`, err.message)
@@ -565,48 +627,16 @@ function startVideoStream(
     // No more stream is coming (the server died or the device went away).
     // End the decoder's input so it exits now rather than waiting forever on
     // a pipe nobody writes to.
-    if (ffmpeg.stdin && !ffmpeg.stdin.destroyed) ffmpeg.stdin.end()
+    const decoder = session.videoProcess
+    if (decoder?.stdin && !decoder.stdin.destroyed) decoder.stdin.end()
   })
 
-  // Runs on every chunk whether or not ffmpeg is alive: input keeps working
-  // without a decoder, and it needs the current frame size to do so.
-  const scanFrameSize = trackFrameSize(session)
-
-  if (ffmpeg.stdin) {
-    ffmpeg.stdin.on("error", (err: NodeJS.ErrnoException) => {
-      if (err.code === "EPIPE") {
-        console.error(`[scrcpy] ffmpeg stdin EPIPE for ${session.serial}`)
-      } else {
-        console.error(`[scrcpy] ffmpeg stdin error for ${session.serial}:`, err.message)
-      }
-    })
-
-    // Feed the raw H.264 stream into ffmpeg, which extracts JPEG frames for
-    // screenshots and the MJPEG HTTP stream. (The native scrcpy viewer window,
-    // when open, runs its own independent server and does not read from here.)
-    // Write any overflow bytes captured during the metadata read first.
-    if (initialData && initialData.length > 0) {
-      scanFrameSize(initialData)
-      ffmpeg.stdin.write(initialData)
-    }
-    videoSocket.on("data", (chunk: Buffer) => {
-      scanFrameSize(chunk)
-      if (ffmpeg.stdin && !ffmpeg.stdin.destroyed) {
-        try { ffmpeg.stdin.write(chunk) } catch { /* EPIPE handled above */ }
-      }
-    })
-    // receiveDeviceMeta left the socket paused so no stream bytes were lost
-    // while the caller set things up; start the flow now that ffmpeg is fed.
-    videoSocket.resume()
-  } else {
-    // No stdin to feed: still drain the socket so the server isn't blocked by
-    // TCP backpressure, which would take the control socket down with it.
-    if (initialData && initialData.length > 0) {
-      scanFrameSize(initialData)
-    }
-    videoSocket.on("data", scanFrameSize)
-    videoSocket.resume()
-  }
+  // Write any overflow bytes captured during the metadata read first.
+  if (initialData && initialData.length > 0) feed(initialData)
+  videoSocket.on("data", feed)
+  // receiveDeviceMeta left the socket paused so no stream bytes were lost
+  // while the caller set things up; start the flow now that it is fed.
+  videoSocket.resume()
 
   return firstFramePromise
 }

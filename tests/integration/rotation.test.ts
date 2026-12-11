@@ -104,6 +104,35 @@ async function foregroundActivity(): Promise<string> {
   return `${current.packageName}/${current.activity}`
 }
 
+function isLandscape(size: Size): boolean {
+  return size.width > size.height
+}
+
+/** Width and height from a JPEG's start-of-frame segment. */
+function jpegSize(jpeg: Buffer): Size | null {
+  let at = 2
+  while (at + 9 < jpeg.length) {
+    if (jpeg[at] !== 0xff) return null
+    const marker = jpeg[at + 1]
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      return { width: jpeg.readUInt16BE(at + 7), height: jpeg.readUInt16BE(at + 5) }
+    }
+    at += 2 + jpeg.readUInt16BE(at + 2)
+  }
+  return null
+}
+
+/** The size of the session's own frame, once screenshot serves one again. */
+async function sessionFrameSize(): Promise<Size | undefined> {
+  const result = await callTool("screenshot")
+  const source = (result.structuredContent as { source?: string } | undefined)?.source
+  const image = result.content.find((block) => block.type === "image")
+  // Right after a rotation the session has no frame yet, and screenshot
+  // falls back to adb, which says nothing about the session's frames.
+  if (source !== "scrcpy" || !image || !("data" in image)) return undefined
+  return jpegSize(Buffer.from(String(image.data), "base64")) ?? undefined
+}
+
 /** Every titled entry on the Settings home page, cards included. */
 async function settingsTitles(): Promise<Row[]> {
   const found = parseResult(
@@ -303,5 +332,30 @@ describe("Touch mapping across rotation", () => {
         : undefined
     })
     await expectTapOpensFirstRow()
+  }, 45000)
+
+  // The decoder used to keep the size of the first frame for the whole
+  // session, so after a rotation every frame was the new picture squashed
+  // into the old size: screenshots and the viewer turned but stayed portrait.
+  it("serves frames in the display's orientation after each rotation", async ({ skip }) => {
+    skip(!videoAvailable, "no video stream on this device")
+    await openSettingsHome()
+
+    for (const rotation of [0, 1]) {
+      await rotateTo(rotation)
+      const frame = await waitFor(
+        `a session frame in rotation ${rotation}`,
+        ROTATION_SETTLE_MS,
+        async () => {
+          const size = await sessionFrameSize()
+          // Against the display, not the rotation number: a landscape-natural
+          // device is landscape in rotation 0.
+          return size && isLandscape(size) === isLandscape(sizeAt(rotation)) ? size : undefined
+        }
+      )
+      const display = sizeAt(rotation)
+      expect(isLandscape(frame), `frame ${frame.width}x${frame.height} in rotation ${rotation}`)
+        .toBe(isLandscape(display))
+    }
   }, 45000)
 })

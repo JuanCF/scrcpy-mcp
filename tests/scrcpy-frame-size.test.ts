@@ -60,6 +60,20 @@ describe("trackFrameSize", () => {
     }
   }
 
+  it("tells onChange about a change, with the stream from the new SPS, and nothing else", () => {
+    const session = portraitSession()
+    const changes: Array<{ width: number; height: number; fromSps: Buffer }> = []
+    const feed = trackFrameSize(session, (size, fromSps) => changes.push({ ...size, fromSps }))
+    feed(PORTRAIT_CONFIG)
+    feed(PORTRAIT_CONFIG)
+    expect(changes).toEqual([])
+
+    feed(Buffer.concat([LANDSCAPE_CONFIG, START_CODE]))
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({ width: 1024, height: 640 })
+    expect(changes[0].fromSps.subarray(0, LANDSCAPE_CONFIG.length)).toEqual(LANDSCAPE_CONFIG)
+  })
+
   it("leaves the session alone while the stream keeps its size", () => {
     const session = portraitSession()
     const feed = trackFrameSize(session)
