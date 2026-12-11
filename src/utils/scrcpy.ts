@@ -2447,9 +2447,9 @@ export async function stopSession(serial: string): Promise<void> {
  * Stops every session, for the server's shutdown. Takes the serials as they
  * are stored: resolving them again would ask adb about devices that may be
  * gone (a Wi-Fi device out of reach, an unplugged one). A start still under
- * way has set up its port forwarding but is not stored yet: once it settles,
- * the session it stored is stopped too, and one that failed has undone its
- * own forwarding.
+ * way has set up its port forwarding but is not stored yet: as each one
+ * settles, without waiting for the others, the session it stored is stopped
+ * too, and one that failed has undone its own forwarding.
  */
 export async function stopAllSessions(): Promise<void> {
   const closing = new Set<ScrcpySession>()
@@ -2463,7 +2463,7 @@ export async function stopAllSessions(): Promise<void> {
   )
   const results = await Promise.all([
     closeStored(),
-    Promise.allSettled(Array.from(pendingStarts)).then(closeStored),
+    ...Array.from(pendingStarts, (start) => start.then(closeStored, () => [])),
   ])
   for (const result of results.flat()) {
     if (result.status === "rejected") {

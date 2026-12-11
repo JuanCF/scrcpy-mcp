@@ -31,6 +31,7 @@ import {
   createRecordingSink,
   createClipSink,
   discardAllClips,
+  finishAllRecordings,
   createPlaybackSink,
   playbackArgs,
   playbackStartupFailure,
@@ -435,6 +436,24 @@ describe("createRecordingSink failure reporting", () => {
     await sink.closed
 
     expect(sink.failure).toBeNull()
+    fs.rmSync(outputPath, { force: true })
+  })
+
+  it("finishAllRecordings() ends a recording in progress, waits for it and keeps the file", async () => {
+    if (!hasFfmpeg) return
+
+    const outputPath = path.join(os.tmpdir(), `scrcpy-mcp-test-finish-${Date.now()}.wav`)
+    const sink = createRecordingSink("test-serial", outputPath)
+    await sink.ready
+    sink.write(Buffer.alloc(Math.round(AUDIO_SAMPLE_RATE * 2 * 2 * 0.1)))
+    let closed = false
+    void sink.closed.then(() => { closed = true })
+
+    await finishAllRecordings()
+
+    expect(closed).toBe(true)
+    expect(sink.failure).toBeNull()
+    expect(fs.statSync(outputPath).size).toBeGreaterThan(44)
     fs.rmSync(outputPath, { force: true })
   })
 })

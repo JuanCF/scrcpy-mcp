@@ -557,7 +557,24 @@ export function createRecordingSink(
   const encoderArgs = format === "opus"
     ? ["-c:a", "libopus", "-b:a", "96k"]
     : ["-c:a", "pcm_s16le"]
-  return Object.assign(createEncoderSink(serial, "recording", outputPath, encoderArgs), { format })
+  const sink = Object.assign(createEncoderSink(serial, "recording", outputPath, encoderArgs), { format })
+  liveRecordings.add(sink)
+  void sink.closed.then(() => liveRecordings.delete(sink))
+  return sink
+}
+
+const liveRecordings = new Set<RecordingSink>()
+
+/**
+ * Ends every recording still being encoded and waits for ffmpeg to finish the
+ * file (or for end() to kill it after 2 s), for the server's shutdown: an
+ * encoder left running when the server exits outlives it. The files are kept.
+ */
+export async function finishAllRecordings(): Promise<void> {
+  await Promise.allSettled(Array.from(liveRecordings, (sink) => {
+    sink.end()
+    return sink.closed
+  }))
 }
 
 export interface ClipSink extends AudioSink {
