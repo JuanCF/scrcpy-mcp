@@ -228,6 +228,12 @@ function restartStreamViewer(serial: string): Promise<void> {
     const viewer = session?.viewerProcess
     if (!viewer || viewer.killed || port === null) return
     const position = viewer.pid ? await viewerWindowPosition(viewer.pid) : null
+    // The stream may have been stopped or restarted during the lookup; a
+    // viewer reopened then would replace a live one or point at a closed URL.
+    const unchanged = getSession(serial) === session &&
+      session.viewerProcess === viewer &&
+      getMjpegPort(serial) === port
+    if (!unchanged) return
     const result = await startStreamViewer(serial, `http://127.0.0.1:${port}`, position ?? undefined)
     if (!result.opened) {
       console.error(`[viewer] Could not reopen the viewer for ${serial} after a rotation: ${result.reason}`)
