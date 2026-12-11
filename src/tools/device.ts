@@ -308,7 +308,7 @@ export function registerDeviceTools(server: McpServer) {
   server.registerTool(
     "connect_wifi",
     {
-      description: "Enable WiFi ADB and connect to the device wirelessly. Returns the connection address, to pass as serial from then on. The device must be on Wi-Fi and plugged in over USB. When it returns, the Wi-Fi connection is already up, so the USB cable can be unplugged right away; tell the user, and after unplugging device_list shows only the address. Switching ADB to Wi-Fi restarts it on the device, so an active scrcpy session is stopped first; start a new one with the returned address.",
+      description: "Enable WiFi ADB and connect to the device wirelessly. Returns the connection address, to pass as serial from then on. The device must be on Wi-Fi and plugged in over USB. When it returns, the Wi-Fi connection is already up, so the USB cable can be unplugged right away; tell the user. After unplugging, this device's USB entry leaves device_list and it stays listed at the returned address. Switching ADB to Wi-Fi restarts it on the device, so an active scrcpy session is stopped first; start a new one with the returned address.",
       inputSchema: {
         port: z
           .number()
