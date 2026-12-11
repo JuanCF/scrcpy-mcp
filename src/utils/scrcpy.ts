@@ -2481,7 +2481,8 @@ export async function stopAllSessions(): Promise<void> {
   }
 }
 
-async function closeSession(s: string, session: ScrcpySession): Promise<void> {
+/** Stops a session and undoes its forwarding. Exported for tests. */
+export async function closeSession(s: string, session: ScrcpySession): Promise<void> {
   if (session.videoSocket) {
     session.videoSocket.destroy()
     session.videoSocket = null
@@ -2510,9 +2511,13 @@ async function closeSession(s: string, session: ScrcpySession): Promise<void> {
   }
   session.viewerProcess = null
 
-  await killServer(s, session.scid)
-
+  // The forwarding lives in the host's adb server, so removing it is quick
+  // even when the device is slow to answer; done first, it is not left behind
+  // when the client kills this process mid-shutdown. Claude Code sends SIGKILL
+  // 0.5 s after SIGINT, and over Wi-Fi killServer alone takes longer.
   await removePortForwarding(s, SCRCPY_SERVER_PORT)
+
+  await killServer(s, session.scid)
 
   // A start that replaced this session may already have stored its successor.
   if (sessions.get(s) === session) sessions.delete(s)
