@@ -21,7 +21,10 @@ async function recordedBytes(timeoutMs: number): Promise<number> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const result = await callTool("shell_exec", { command: `stat -c %s ${REMOTE_PATH} 2>/dev/null || echo 0` })
-    const size = parseInt((result.structuredContent as { output?: string } | undefined)?.output ?? "0", 10) || 0
+    expect(result.isError, `checking the recording size failed: ${JSON.stringify(result.content)}`).toBeFalsy()
+    const data = result.structuredContent as { output?: string } | undefined
+    expect(data?.output, "checking the recording size returned no output").toBeDefined()
+    const size = parseInt(data!.output!, 10) || 0
     if (size > 0 || Date.now() >= deadline) return size
     await sleep(500)
   }

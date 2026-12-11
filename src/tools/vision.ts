@@ -17,6 +17,10 @@ interface RecordingSession {
 
 const recordingSessions: Map<string, RecordingSession> = new Map();
 
+// A start must wait until an earlier stop has finished its device-side process
+// lookup: that lookup is by output path and could otherwise match the new recording.
+const stoppingRecordings: Set<string> = new Set();
+
 /** A recording that ended on its own, kept until screen_record_stop collects it. */
 export interface FinishedRecording {
   remotePath: string;
@@ -27,6 +31,8 @@ export interface FinishedRecording {
   proc?: ChildProcess;
   /** Stopped by screen_record_stop, kept only because pulling it failed. */
   stoppedByStop?: boolean;
+  /** False when device-side finalization failed or exceeded its deadline. */
+  finishedWriting?: boolean;
   /** The generation of the recording it came from. */
   generation?: number;
 }
@@ -78,15 +84,26 @@ const SCREEN_RECORD_FINISH_TIMEOUT_MS = 10000
  * Returns whether it exited in time.
  */
 async function stopScreenrecordOnDevice(serial: string, remotePath: string): Promise<boolean> {
+  const deadline = Date.now() + SCREEN_RECORD_FINISH_TIMEOUT_MS
   const pattern = shellQuote(screenrecordPattern(remotePath))
   // Not `pkill -f`: toybox's pkill also signals the shell running it.
-  await execAdbShell(serial, `p=$(pgrep -f ${pattern}); [ -n "$p" ] && kill -INT $p; true`)
-  const deadline = Date.now() + SCREEN_RECORD_FINISH_TIMEOUT_MS
+  await execAdbShell(
+    serial,
+    `p=$(pgrep -f ${pattern}); [ -n "$p" ] && kill -INT $p; true`,
+    Math.max(1, deadline - Date.now()),
+  )
   for (;;) {
-    const state = await execAdbShell(serial, `pgrep -f ${pattern} >/dev/null && echo running || echo done`)
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return false
+    const state = await execAdbShell(
+      serial,
+      `pgrep -f ${pattern} >/dev/null && echo running || echo done`,
+      remaining,
+    )
     if (state === "done") return true
-    if (Date.now() >= deadline) return false
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    const pause = Math.min(250, deadline - Date.now())
+    if (pause <= 0) return false
+    await new Promise((resolve) => setTimeout(resolve, pause))
   }
 }
 
@@ -180,8 +197,10 @@ export function registerVisionTools(server: McpServer) {
     async ({ serial, remotePath, duration }) => {
       const s = await resolveSerial(serial);
 
-      if (recordingSessions.has(s)) {
-        const message = `Recording already in progress for device ${s}`;
+      if (recordingSessions.has(s) || stoppingRecordings.has(s)) {
+        const message = recordingSessions.has(s)
+          ? `Recording already in progress for device ${s}`
+          : `Recording on device ${s} is still stopping`
         return {
           content: [{ type: "text" as const, text: message }],
           structuredContent: { success: false, message },
@@ -311,28 +330,36 @@ export function registerVisionTools(server: McpServer) {
 
       const session = recordingSessions.get(s);
       let collected: FinishedRecording;
-      let finishedWriting = true;
       if (session) {
         session.stopped = true;
         recordingSessions.delete(s);
+        stoppingRecordings.add(s);
+        // The local client can close while device finalization is awaiting.
+        const closed = new Promise<void>((resolve) => session.proc.once("close", () => resolve()));
+        try {
+          const finishedWriting = await stopScreenrecordOnDevice(
+            s, session.remotePath
+          ).catch((error) => {
+            console.error(`[screen_record_stop ${s}] Could not stop screenrecord on the device: ${(error as Error).message}`)
+            return false
+          });
+          session.proc.kill("SIGINT");
 
-        finishedWriting = await stopScreenrecordOnDevice(s, session.remotePath).catch((error) => {
-          console.error(`[screen_record_stop ${s}] Could not stop screenrecord on the device: ${(error as Error).message}`)
-          return false
-        });
-        session.proc.kill("SIGINT");
-
-        await Promise.race([
-          new Promise<void>((resolve) => session.proc.once("close", () => resolve())),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-        ]);
-        collected = {
-          remotePath: session.remotePath,
-          exit: { code: 0, signal: null },
-          output: "",
-          stoppedByStop: true,
-          generation: session.generation,
-        };
+          await Promise.race([
+            closed,
+            new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+          ]);
+          collected = {
+            remotePath: session.remotePath,
+            exit: { code: 0, signal: null },
+            output: "",
+            stoppedByStop: true,
+            finishedWriting,
+            generation: session.generation,
+          };
+        } finally {
+          stoppingRecordings.delete(s);
+        }
       } else {
         const finished = finishedRecordings.get(s);
         if (!finished) {
@@ -349,9 +376,9 @@ export function registerVisionTools(server: McpServer) {
       }
       const { remotePath } = collected;
       const summary = collected.stoppedByStop
-        ? "Recording stopped" + (finishedWriting
-          ? ""
-          : ` (screenrecord did not finish writing within ${SCREEN_RECORD_FINISH_TIMEOUT_MS / 1000} s, so the file may not play)`)
+        ? "Recording stopped" + (collected.finishedWriting === false
+          ? ` (screenrecord did not finish writing within ${SCREEN_RECORD_FINISH_TIMEOUT_MS / 1000} s, so the file may not play)`
+          : "")
         : describeFinishedRecording(s, collected).replace(/\.$/, "");
 
       if (pullToHost) {
