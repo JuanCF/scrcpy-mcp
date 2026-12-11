@@ -1194,6 +1194,11 @@ export function detectScrcpyVersion(): string {
  * exercised fresh without depending on call order across test files. Both are
  * cleared together because the version ladder resolves the install.
  */
+/** Stores a session as startSession would, for tests that drive the teardown. */
+export function __storeSessionForTests(session: ScrcpySession): void {
+  sessions.set(session.serial, session)
+}
+
 export function __resetScrcpyDetectionCachesForTests(): void {
   cachedScrcpyVersion = null
   cachedScrcpyInstall = null
