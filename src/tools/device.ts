@@ -86,6 +86,25 @@ export function adbConnectSucceeded(output: string): boolean {
   return /^(already )?connected to /m.test(output)
 }
 
+/**
+ * What connect_wifi tells the agent once the device is reachable over Wi-Fi:
+ * that the cable can come out now (the wireless connection is already up),
+ * which serial to use, and what device_list shows once it is unplugged.
+ * Exported for tests.
+ */
+export function connectWifiMessage(
+  address: string,
+  usbSerial: string,
+  sessionStopped: boolean
+): string {
+  return `Connected to ${address} over Wi-Fi. It is now safe to unplug the USB cable: ` +
+    `the device stays reachable at "${address}", so use it as serial from now on. ` +
+    `Once unplugged, the USB serial "${usbSerial}" disappears from device_list.` +
+    (sessionStopped
+      ? ` The scrcpy session was stopped to make the switch; start a new one with serial "${address}".`
+      : "")
+}
+
 // `adb tcpip` restarts adbd, which takes a few seconds to listen on the port.
 const WIFI_CONNECT_TIMEOUT_MS = 15000
 const WIFI_CONNECT_RETRY_MS = 1000
@@ -289,7 +308,7 @@ export function registerDeviceTools(server: McpServer) {
   server.registerTool(
     "connect_wifi",
     {
-      description: "Enable WiFi ADB and connect to the device wirelessly. Returns the connection address, to pass as serial from then on. The device must be on Wi-Fi and plugged in over USB. Switching ADB to Wi-Fi restarts it on the device, so an active scrcpy session is stopped first; start a new one with the returned address.",
+      description: "Enable WiFi ADB and connect to the device wirelessly. Returns the connection address, to pass as serial from then on. The device must be on Wi-Fi and plugged in over USB. When it returns, the Wi-Fi connection is already up, so the USB cable can be unplugged right away; tell the user, and after unplugging device_list shows only the address. Switching ADB to Wi-Fi restarts it on the device, so an active scrcpy session is stopped first; start a new one with the returned address.",
       inputSchema: {
         port: z
           .number()
@@ -346,10 +365,7 @@ export function registerDeviceTools(server: McpServer) {
         }
         await connectOverWifi(address);
 
-        const message = `Connected to ${address} over Wi-Fi. Use "${address}" as serial from now on` +
-          (sessionStopped
-            ? `. The scrcpy session was stopped to make the switch; start a new one with serial "${address}".`
-            : ".");
+        const message = connectWifiMessage(address, s, sessionStopped);
         return actionOk(message, { address, sessionStopped });
       } catch (error) {
         const err = error as Error;
