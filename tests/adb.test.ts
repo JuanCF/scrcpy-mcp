@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { isNetworkSerial, parseDeviceList } from "../src/utils/adb.js"
+import { isNetworkSerial, isNetworkTransport, parseDeviceList } from "../src/utils/adb.js"
 
 describe("parseDeviceList", () => {
   it("parses Unix LF output", () => {
@@ -122,5 +122,23 @@ describe("isNetworkSerial", () => {
     expect(isNetworkSerial("R83W50SCEDM")).toBe(false)
     expect(isNetworkSerial("emulator-5554")).toBe(false)
     expect(isNetworkSerial("A1NGAR1830201240")).toBe(false)
+  })
+})
+
+describe("isNetworkTransport", () => {
+  const fails = async (): Promise<string> => { throw new Error("no device") }
+
+  it("does not ask adb when the selector says it is a network device", async () => {
+    expect(await isNetworkTransport("192.168.68.132:5555", fails)).toBe(true)
+  })
+
+  it("asks adb which connection a host without its port picks", async () => {
+    // adb -s phone.local get-serialno answers with the connection's serial.
+    expect(await isNetworkTransport("phone.local", async () => "phone.local:5555")).toBe(true)
+    expect(await isNetworkTransport("R83W50SCEDM", async () => "R83W50SCEDM")).toBe(false)
+  })
+
+  it("takes a selector adb cannot resolve for USB", async () => {
+    expect(await isNetworkTransport("R83W50SCEDM", fails)).toBe(false)
   })
 })

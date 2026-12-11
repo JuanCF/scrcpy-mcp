@@ -3,7 +3,7 @@ import * as net from "net"
 import * as path from "path"
 import { StringDecoder } from "string_decoder"
 import * as fs from "fs"
-import { execAdb, execAdbShell, resolveSerial, getScreenSize, isNetworkSerial } from "./adb.js"
+import { execAdb, execAdbShell, resolveSerial, getScreenSize, isNetworkTransport } from "./adb.js"
 import { findFfmpeg } from "./ffmpeg.js"
 import { launcherEnabled, pushLauncher } from "./launcher.js"
 import { createSpsScanner, FrameSize } from "./h264.js"
@@ -272,9 +272,9 @@ export const USB_SETTLE: SettleTiming = { quietMs: 600, maxMs: 2000 }
 export const NETWORK_SETTLE: SettleTiming = { quietMs: 1000, maxMs: 3000 }
 const BUSY_FRAME_GAP_MS = 80
 
-/** The settle timing for a device's transport. Exported for tests. */
-export function settleTiming(serial: string): SettleTiming {
-  return isNetworkSerial(serial) ? NETWORK_SETTLE : USB_SETTLE
+/** The settle timing for a session's transport. Exported for tests. */
+export function settleTiming(session: Pick<ScrcpySession, "networkTransport">): SettleTiming {
+  return session.networkTransport ? NETWORK_SETTLE : USB_SETTLE
 }
 
 /**
@@ -336,11 +336,10 @@ export function settleDelay(
 /** Wait until the screen has settled after the last input (see settleDelay). Returns ms waited. */
 export async function waitForScreenToSettle(serial: string): Promise<number> {
   const start = Date.now()
-  const timing = settleTiming(serial)
   for (;;) {
     const session = sessions.get(serial)
     if (!session) break
-    const delay = settleDelay(session, Date.now(), timing)
+    const delay = settleDelay(session, Date.now(), settleTiming(session))
     if (delay <= 0) break
     await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 50)))
   }
@@ -513,6 +512,8 @@ export interface ScrcpySession {
   awaitingFrame?: boolean
   /** When the last frame arrived close behind another one: the screen was being redrawn. */
   lastBusyFrameAt?: number
+  /** The device is reached over the network (adb Wi-Fi), not USB. */
+  networkTransport?: boolean
 }
 
 const sessions: Map<string, ScrcpySession> = new Map()
@@ -2238,6 +2239,7 @@ async function openSession(
     // callers work in (matching ui_dump / ui_find_element / `input tap`), and
     // is independent of the video stream — read it up front so it is available
     // even if the video stream never comes up.
+    const networkTransport = await isNetworkTransport(s)
     let nativeSize: { width: number; height: number } | null = null
     try {
       nativeSize = await getScreenSize(s)
@@ -2360,6 +2362,7 @@ async function openSession(
       clipboardContent: null,
       options,
       viewerProcess: null,
+      networkTransport,
     }
 
     const currentSession = session

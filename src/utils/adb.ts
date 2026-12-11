@@ -231,3 +231,23 @@ export function isNetworkSerial(serial: string): boolean {
     /^\[[0-9a-f:.]+\]$/i.test(serial) ||
     serial.includes("._adb-tls-connect._tcp");
 }
+
+/**
+ * Whether the device a selector names is reached over the network. `adb -s`
+ * also matches a network device by its host alone (phone.local for
+ * phone.local:5555), which the text cannot tell from a USB serial, so when
+ * the text does not say, adb is asked for the serial of the connection it
+ * picks.
+ */
+export async function isNetworkTransport(
+  serial: string,
+  getSerialNo: (serial: string) => Promise<string> = async (s) =>
+    (await execAdb(["-s", s, "get-serialno"], 5000)).stdout.trim()
+): Promise<boolean> {
+  if (isNetworkSerial(serial)) return true;
+  try {
+    return isNetworkSerial(await getSerialNo(serial));
+  } catch {
+    return false;
+  }
+}
