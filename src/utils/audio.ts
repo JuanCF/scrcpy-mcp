@@ -646,6 +646,8 @@ export function ffmpegHasLibopus(): boolean {
 }
 
 export function createClipSink(serial: string, forceFormat?: "ogg" | "wav"): ClipSink {
+  // Before the libopus probe, which runs ffmpeg synchronously.
+  assertNotShuttingDown()
   const hasLibopus = forceFormat === undefined ? ffmpegHasLibopus() : forceFormat === "ogg"
   const format: "ogg" | "wav" = hasLibopus ? "ogg" : "wav"
   const mimeType: "audio/ogg" | "audio/wav" = format === "ogg" ? "audio/ogg" : "audio/wav"
