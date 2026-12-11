@@ -1,7 +1,7 @@
 import { spawn, ChildProcess } from "child_process"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { execAdb, execAdbRaw, resolveSerial } from "../utils/adb.js"
+import { execAdb, execAdbRaw, execAdbShell, resolveSerial } from "../utils/adb.js"
 import { ADB_PATH } from "../utils/constants.js"
 import { getSession, getLatestFrame } from "../utils/scrcpy.js"
 import { describeExit, earlyExit, outputTail, type ProcessExit } from "../utils/process.js"
@@ -17,6 +17,10 @@ interface RecordingSession {
 
 const recordingSessions: Map<string, RecordingSession> = new Map();
 
+// A start must wait until an earlier stop has finished its device-side process
+// lookup: that lookup is by output path and could otherwise match the new recording.
+const stoppingRecordings: Set<string> = new Set();
+
 /** A recording that ended on its own, kept until screen_record_stop collects it. */
 export interface FinishedRecording {
   remotePath: string;
@@ -27,6 +31,8 @@ export interface FinishedRecording {
   proc?: ChildProcess;
   /** Stopped by screen_record_stop, kept only because pulling it failed. */
   stoppedByStop?: boolean;
+  /** False when device-side finalization failed or exceeded its deadline. */
+  finishedWriting?: boolean;
   /** The generation of the recording it came from. */
   generation?: number;
 }
@@ -50,6 +56,55 @@ export function describeFinishedRecording(serial: string, finished: FinishedReco
   }
   return `Recording on device ${serial} had already ended on its own with an error ` +
     `(${describeExit(finished.exit)})` + (finished.output ? `: ${finished.output}` : "") + "."
+}
+
+/** Single-quote a string for the device shell. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+
+/**
+ * The pattern `pgrep -f` finds the screenrecord process that records to
+ * remotePath by, anchored so it matches nothing else (the shell running pgrep
+ * included). Exported for tests.
+ */
+export function screenrecordPattern(remotePath: string): string {
+  const path = remotePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return `^([^ ]*/)?screenrecord (.* )?${path}$`
+}
+
+// How long screen_record_stop waits for screenrecord to finish writing.
+const SCREEN_RECORD_FINISH_TIMEOUT_MS = 10000
+
+/**
+ * Stop screenrecord on the device with SIGINT and wait for it to exit, which
+ * is when it has finished writing the file. Signalling the local `adb shell`
+ * client does not reach it: when the client goes, the device kills
+ * screenrecord before it writes the file's index, and the file does not play.
+ * Returns whether it exited in time.
+ */
+async function stopScreenrecordOnDevice(serial: string, remotePath: string): Promise<boolean> {
+  const deadline = Date.now() + SCREEN_RECORD_FINISH_TIMEOUT_MS
+  const pattern = shellQuote(screenrecordPattern(remotePath))
+  // Not `pkill -f`: toybox's pkill also signals the shell running it.
+  await execAdbShell(
+    serial,
+    `p=$(pgrep -f ${pattern}); status=$?; [ "$status" -le 1 ] || exit "$status"; [ -z "$p" ] || kill -INT $p`,
+    Math.max(1, deadline - Date.now()),
+  )
+  for (;;) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return false
+    const state = await execAdbShell(
+      serial,
+      `pgrep -f ${pattern} >/dev/null; status=$?; if [ "$status" -eq 0 ]; then echo running; elif [ "$status" -eq 1 ]; then echo done; else exit "$status"; fi`,
+      remaining,
+    )
+    if (state === "done") return true
+    const pause = Math.min(250, deadline - Date.now())
+    if (pause <= 0) return false
+    await new Promise((resolve) => setTimeout(resolve, pause))
+  }
 }
 
 // How long screen_record_start watches screenrecord before reporting it as
@@ -142,8 +197,10 @@ export function registerVisionTools(server: McpServer) {
     async ({ serial, remotePath, duration }) => {
       const s = await resolveSerial(serial);
 
-      if (recordingSessions.has(s)) {
-        const message = `Recording already in progress for device ${s}`;
+      if (recordingSessions.has(s) || stoppingRecordings.has(s)) {
+        const message = recordingSessions.has(s)
+          ? `Recording already in progress for device ${s}`
+          : `Recording on device ${s} is still stopping`
         return {
           content: [{ type: "text" as const, text: message }],
           structuredContent: { success: false, message },
@@ -276,20 +333,33 @@ export function registerVisionTools(server: McpServer) {
       if (session) {
         session.stopped = true;
         recordingSessions.delete(s);
+        stoppingRecordings.add(s);
+        // The local client can close while device finalization is awaiting.
+        const closed = new Promise<void>((resolve) => session.proc.once("close", () => resolve()));
+        try {
+          const finishedWriting = await stopScreenrecordOnDevice(
+            s, session.remotePath
+          ).catch((error) => {
+            console.error(`[screen_record_stop ${s}] Could not stop screenrecord on the device: ${(error as Error).message}`)
+            return false
+          });
+          session.proc.kill("SIGINT");
 
-        session.proc.kill("SIGINT");
-
-        await Promise.race([
-          new Promise<void>((resolve) => session.proc.once("close", () => resolve())),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-        ]);
-        collected = {
-          remotePath: session.remotePath,
-          exit: { code: 0, signal: null },
-          output: "",
-          stoppedByStop: true,
-          generation: session.generation,
-        };
+          await Promise.race([
+            closed,
+            new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+          ]);
+          collected = {
+            remotePath: session.remotePath,
+            exit: { code: 0, signal: null },
+            output: "",
+            stoppedByStop: true,
+            finishedWriting,
+            generation: session.generation,
+          };
+        } finally {
+          stoppingRecordings.delete(s);
+        }
       } else {
         const finished = finishedRecordings.get(s);
         if (!finished) {
@@ -306,7 +376,9 @@ export function registerVisionTools(server: McpServer) {
       }
       const { remotePath } = collected;
       const summary = collected.stoppedByStop
-        ? "Recording stopped"
+        ? "Recording stopped" + (collected.finishedWriting === false
+          ? " (could not confirm that screenrecord finished writing, so the file may not play)"
+          : "")
         : describeFinishedRecording(s, collected).replace(/\.$/, "");
 
       if (pullToHost) {
