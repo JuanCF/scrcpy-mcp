@@ -106,15 +106,27 @@ describe("createSpsScanner", () => {
 
   it("includes the part of the SPS that arrived in an earlier chunk", () => {
     const restarted = annexB(SPS_HIGH_1024X640, PPS, IDR_SLICE)
-    // Split inside the start code and inside the SPS: the scanner holds both
-    // back, so what it hands over still starts at the start code.
-    for (const split of [2, START_CODE.length + 5]) {
+    // Split inside the start code (after two and after all three zeros) and
+    // inside the SPS: the scanner holds them back, so what it hands over still
+    // starts with the whole four-byte start code.
+    for (const split of [2, 3, START_CODE.length + 5]) {
       const handed: Buffer[] = []
       const feed = createSpsScanner((_size, fromSps) => handed.push(fromSps))
       feed(restarted.subarray(0, split))
       feed(restarted.subarray(split))
       expect(handed, `split at ${split}`).toEqual([restarted])
     }
+  })
+
+  it("hands over the whole start code when the stream arrives a byte at a time", () => {
+    const restarted = annexB(SPS_HIGH_1024X640, PPS, IDR_SLICE)
+    const handed: Buffer[] = []
+    const feed = createSpsScanner((_size, fromSps) => handed.push(fromSps))
+    for (const byte of restarted) feed(Buffer.from([byte]))
+    expect(handed).toHaveLength(1)
+    // Handed over once the SPS is complete, at the next start code.
+    expect(handed[0]).toEqual(restarted.subarray(0, handed[0].length))
+    expect(handed[0].subarray(0, START_CODE.length)).toEqual(START_CODE)
   })
 
   it("reports every SPS when the encoder restarts at a new size", () => {

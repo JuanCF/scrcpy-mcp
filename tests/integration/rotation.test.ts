@@ -348,7 +348,9 @@ describe("Touch mapping across rotation", () => {
         ROTATION_SETTLE_MS,
         async () => {
           const size = await sessionFrameSize()
-          return size && isLandscape(size) === (rotation % 2 === 1) ? size : undefined
+          // Against the display, not the rotation number: a landscape-natural
+          // device is landscape in rotation 0.
+          return size && isLandscape(size) === isLandscape(sizeAt(rotation)) ? size : undefined
         }
       )
       const display = sizeAt(rotation)

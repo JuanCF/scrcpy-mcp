@@ -149,10 +149,11 @@ export function parseSpsSize(nal: Buffer): FrameSize | null {
 }
 
 function trailingZeros(data: Buffer): number {
-  const length = data.length
-  if (length >= 2 && data[length - 2] === 0x00 && data[length - 1] === 0x00) return 2
-  if (length >= 1 && data[length - 1] === 0x00) return 1
-  return 0
+  // Up to three: a four-byte start code split after its zeros must reach the
+  // next chunk whole, so the stream handed over from an SPS starts with it.
+  let count = 0
+  while (count < 3 && count < data.length && data[data.length - 1 - count] === 0x00) count++
+  return count
 }
 
 /**
