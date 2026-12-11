@@ -387,13 +387,22 @@ export async function getClipboardViaScrcpy(
   serial: string,
   timeout = 5000
 ): Promise<string | null> {
-  const session = getSession(serial)
-  if (!session || !session.controlSocket || session.controlSocket.destroyed) {
-    throw new Error(`No active scrcpy session for device ${serial}`)
+  const active = (): ScrcpySession => {
+    const session = getSession(serial)
+    if (!session || !session.controlSocket || session.controlSocket.destroyed) {
+      throw new Error(`No active scrcpy session for device ${serial}`)
+    }
+    return session
   }
 
-  const delay = clipboardReadDelay(session.lastInputAt, Date.now())
-  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+  // An input sent during the wait moves the deadline; a session restarted
+  // during it is the one the request goes to, so the reply is read from it.
+  let delay = clipboardReadDelay(active().lastInputAt, Date.now())
+  while (delay > 0) {
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    delay = clipboardReadDelay(active().lastInputAt, Date.now())
+  }
+  const session = active()
 
   session.clipboardContent = null
 
