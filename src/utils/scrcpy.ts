@@ -2099,9 +2099,24 @@ async function launchAndConnect(
   return { port, scid, serverProcess, socket, launch }
 }
 
-export async function startSession(
+const pendingStarts = new Set<Promise<ScrcpySession>>()
+
+export function startSession(
   serial: string,
   options: ScrcpySessionOptions = {}
+): Promise<ScrcpySession> {
+  const start = openSession(serial, options)
+  pendingStarts.add(start)
+  const settle = () => {
+    pendingStarts.delete(start)
+  }
+  start.then(settle, settle)
+  return start
+}
+
+async function openSession(
+  serial: string,
+  options: ScrcpySessionOptions
 ): Promise<ScrcpySession> {
   const serverPath = findScrcpyServer()
   if (!serverPath) {
@@ -2431,13 +2446,26 @@ export async function stopSession(serial: string): Promise<void> {
 /**
  * Stops every session, for the server's shutdown. Takes the serials as they
  * are stored: resolving them again would ask adb about devices that may be
- * gone (a Wi-Fi device out of reach, an unplugged one).
+ * gone (a Wi-Fi device out of reach, an unplugged one). A start still under
+ * way has set up its port forwarding but is not stored yet: once it settles,
+ * the session it stored is stopped too, and one that failed has undone its
+ * own forwarding.
  */
 export async function stopAllSessions(): Promise<void> {
-  const results = await Promise.allSettled(
-    Array.from(sessions.entries()).map(([s, session]) => closeSession(s, session))
+  const closing = new Set<ScrcpySession>()
+  const closeStored = () => Promise.allSettled(
+    Array.from(sessions.entries())
+      .filter(([, session]) => !closing.has(session))
+      .map(([s, session]) => {
+        closing.add(session)
+        return closeSession(s, session)
+      })
   )
-  for (const result of results) {
+  const results = await Promise.all([
+    closeStored(),
+    Promise.allSettled(Array.from(pendingStarts)).then(closeStored),
+  ])
+  for (const result of results.flat()) {
     if (result.status === "rejected") {
       console.error("[scrcpy] Stopping a session at shutdown failed:", result.reason)
     }

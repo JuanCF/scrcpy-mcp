@@ -30,6 +30,7 @@ import {
   pcmDurationSeconds,
   createRecordingSink,
   createClipSink,
+  discardAllClips,
   createPlaybackSink,
   playbackArgs,
   playbackStartupFailure,
@@ -519,6 +520,32 @@ describe("createClipSink", () => {
     const buf = await sink.collect()
     expect(buf.length).toBeGreaterThan(0)
     expect(fs.existsSync(sink.outputPath)).toBe(false)
+  })
+
+  it("discardAllClips() ends a capture in progress and deletes its temp file", async () => {
+    if (!hasFfmpeg) return
+
+    const sink = createClipSink("test-serial", "wav")
+    await sink.ready
+    sink.write(Buffer.alloc(Math.round(AUDIO_SAMPLE_RATE * 2 * 2 * 0.1)))
+
+    await discardAllClips()
+
+    expect(fs.existsSync(sink.outputPath)).toBe(false)
+  })
+
+  it("discardAllClips() leaves out a clip that was already collected", async () => {
+    if (!hasFfmpeg) return
+
+    const sink = createClipSink("test-serial", "wav")
+    await sink.ready
+    sink.end()
+    await sink.collect().catch(() => {})
+    const discard = vi.spyOn(sink, "discard")
+
+    await discardAllClips()
+
+    expect(discard).not.toHaveBeenCalled()
   })
 })
 

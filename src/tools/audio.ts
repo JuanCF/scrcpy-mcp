@@ -961,11 +961,7 @@ export function registerAudioTools(server: McpServer): void {
         cleanupHubStop?.()
         if (claimed) releaseAudioSink(claimed, "clip")
         if (pendingSink) {
-          const leftover = pendingSink
-          leftover.end()
-          void leftover.closed
-            .then(() => fs.promises.unlink(leftover.outputPath))
-            .catch(() => {})
+          void pendingSink.discard()
         }
       }
     }

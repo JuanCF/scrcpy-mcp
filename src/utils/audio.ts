@@ -574,7 +574,11 @@ export interface ClipSink extends AudioSink {
   failure: string | null
   /** Read the encoded temp file and delete it; rejects if the file is empty or unreadable. */
   collect(): Promise<Buffer>
+  /** End ffmpeg, wait for it to exit and delete the temp file. */
+  discard(): Promise<void>
 }
+
+const liveClips = new Set<ClipSink>()
 
 const libopusCache = new Map<string, boolean>()
 
@@ -616,7 +620,11 @@ export function createClipSink(serial: string, forceFormat?: "ogg" | "wav"): Cli
     : ["-c:a", "pcm_s16le"]
 
   const sink = createEncoderSink(serial, "clip", outputPath, encoderArgs)
-  return Object.assign(sink, {
+  const removeFile = async (): Promise<void> => {
+    await fs.promises.unlink(outputPath).catch(() => {})
+    liveClips.delete(clip)
+  }
+  const clip: ClipSink = Object.assign(sink, {
     mimeType,
     format,
     collect: async (): Promise<Buffer> => {
@@ -625,16 +633,32 @@ export function createClipSink(serial: string, forceFormat?: "ogg" | "wav"): Cli
       try {
         buf = await fs.promises.readFile(outputPath)
       } catch (err) {
-        await fs.promises.unlink(outputPath).catch(() => {})
+        await removeFile()
         throw err
       }
-      await fs.promises.unlink(outputPath).catch(() => {})
+      await removeFile()
       if (buf.length === 0) {
         throw new Error("Audio capture produced an empty clip")
       }
       return buf
     },
+    discard: async (): Promise<void> => {
+      sink.end()
+      await sink.closed
+      await removeFile()
+    },
   })
+  liveClips.add(clip)
+  return clip
+}
+
+/**
+ * Ends every clip capture still in progress and deletes its temp file, for the
+ * server's shutdown: process.exit() would otherwise leave the recorded audio
+ * in the temp directory.
+ */
+export async function discardAllClips(): Promise<void> {
+  await Promise.allSettled(Array.from(liveClips, (clip) => clip.discard()))
 }
 
 export function pcmDurationSeconds(pcmBytes: number): number {
