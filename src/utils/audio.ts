@@ -228,7 +228,26 @@ export function playbackArgs(ffplay: string = findFfplay()): string[] {
   ]
 }
 
+let shuttingDown = false
+
+/**
+ * Refuses every audio process started from now on, for the server's shutdown:
+ * a start tool still awaiting (a session restart, the free-space check) would
+ * otherwise spawn ffmpeg or ffplay after the shutdown swept the running ones,
+ * and that process would outlive the server.
+ */
+export function refuseNewAudioProcesses(): void {
+  shuttingDown = true
+}
+
+function assertNotShuttingDown(): void {
+  if (shuttingDown) {
+    throw new Error("The server is shutting down")
+  }
+}
+
 export function createPlaybackSink(serial: string): PlaybackSink {
+  assertNotShuttingDown()
   const ffplay = findFfplay()
   const proc = spawn(ffplay, playbackArgs(ffplay))
 
@@ -437,6 +456,7 @@ function createEncoderSink(
   outputPath: string,
   encoderArgs: string[]
 ): EncoderSink {
+  assertNotShuttingDown()
   const proc = spawn(findFfmpeg(), [
     "-hide_banner",
     "-loglevel", "error",
@@ -557,7 +577,24 @@ export function createRecordingSink(
   const encoderArgs = format === "opus"
     ? ["-c:a", "libopus", "-b:a", "96k"]
     : ["-c:a", "pcm_s16le"]
-  return Object.assign(createEncoderSink(serial, "recording", outputPath, encoderArgs), { format })
+  const sink = Object.assign(createEncoderSink(serial, "recording", outputPath, encoderArgs), { format })
+  liveRecordings.add(sink)
+  void sink.closed.then(() => liveRecordings.delete(sink))
+  return sink
+}
+
+const liveRecordings = new Set<RecordingSink>()
+
+/**
+ * Ends every recording still being encoded and waits for ffmpeg to finish the
+ * file (or for end() to kill it after 2 s), for the server's shutdown: an
+ * encoder left running when the server exits outlives it. The files are kept.
+ */
+export async function finishAllRecordings(): Promise<void> {
+  await Promise.allSettled(Array.from(liveRecordings, (sink) => {
+    sink.end()
+    return sink.closed
+  }))
 }
 
 export interface ClipSink extends AudioSink {
@@ -574,7 +611,11 @@ export interface ClipSink extends AudioSink {
   failure: string | null
   /** Read the encoded temp file and delete it; rejects if the file is empty or unreadable. */
   collect(): Promise<Buffer>
+  /** End ffmpeg, wait for it to exit and delete the temp file. */
+  discard(): Promise<void>
 }
+
+const liveClips = new Set<ClipSink>()
 
 const libopusCache = new Map<string, boolean>()
 
@@ -605,6 +646,8 @@ export function ffmpegHasLibopus(): boolean {
 }
 
 export function createClipSink(serial: string, forceFormat?: "ogg" | "wav"): ClipSink {
+  // Before the libopus probe, which runs ffmpeg synchronously.
+  assertNotShuttingDown()
   const hasLibopus = forceFormat === undefined ? ffmpegHasLibopus() : forceFormat === "ogg"
   const format: "ogg" | "wav" = hasLibopus ? "ogg" : "wav"
   const mimeType: "audio/ogg" | "audio/wav" = format === "ogg" ? "audio/ogg" : "audio/wav"
@@ -616,7 +659,11 @@ export function createClipSink(serial: string, forceFormat?: "ogg" | "wav"): Cli
     : ["-c:a", "pcm_s16le"]
 
   const sink = createEncoderSink(serial, "clip", outputPath, encoderArgs)
-  return Object.assign(sink, {
+  const removeFile = async (): Promise<void> => {
+    await fs.promises.unlink(outputPath).catch(() => {})
+    liveClips.delete(clip)
+  }
+  const clip: ClipSink = Object.assign(sink, {
     mimeType,
     format,
     collect: async (): Promise<Buffer> => {
@@ -625,16 +672,32 @@ export function createClipSink(serial: string, forceFormat?: "ogg" | "wav"): Cli
       try {
         buf = await fs.promises.readFile(outputPath)
       } catch (err) {
-        await fs.promises.unlink(outputPath).catch(() => {})
+        await removeFile()
         throw err
       }
-      await fs.promises.unlink(outputPath).catch(() => {})
+      await removeFile()
       if (buf.length === 0) {
         throw new Error("Audio capture produced an empty clip")
       }
       return buf
     },
+    discard: async (): Promise<void> => {
+      sink.end()
+      await sink.closed
+      await removeFile()
+    },
   })
+  liveClips.add(clip)
+  return clip
+}
+
+/**
+ * Ends every clip capture still in progress and deletes its temp file, for the
+ * server's shutdown: process.exit() would otherwise leave the recorded audio
+ * in the temp directory.
+ */
+export async function discardAllClips(): Promise<void> {
+  await Promise.allSettled(Array.from(liveClips, (clip) => clip.discard()))
 }
 
 export function pcmDurationSeconds(pcmBytes: number): number {

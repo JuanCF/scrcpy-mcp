@@ -30,6 +30,8 @@ import {
   pcmDurationSeconds,
   createRecordingSink,
   createClipSink,
+  discardAllClips,
+  finishAllRecordings,
   createPlaybackSink,
   playbackArgs,
   playbackStartupFailure,
@@ -436,6 +438,24 @@ describe("createRecordingSink failure reporting", () => {
     expect(sink.failure).toBeNull()
     fs.rmSync(outputPath, { force: true })
   })
+
+  it("finishAllRecordings() ends a recording in progress, waits for it and keeps the file", async () => {
+    if (!hasFfmpeg) return
+
+    const outputPath = path.join(os.tmpdir(), `scrcpy-mcp-test-finish-${Date.now()}.wav`)
+    const sink = createRecordingSink("test-serial", outputPath)
+    await sink.ready
+    sink.write(Buffer.alloc(Math.round(AUDIO_SAMPLE_RATE * 2 * 2 * 0.1)))
+    let closed = false
+    void sink.closed.then(() => { closed = true })
+
+    await finishAllRecordings()
+
+    expect(closed).toBe(true)
+    expect(sink.failure).toBeNull()
+    expect(fs.statSync(outputPath).size).toBeGreaterThan(44)
+    fs.rmSync(outputPath, { force: true })
+  })
 })
 
 describe("createClipSink", () => {
@@ -519,6 +539,32 @@ describe("createClipSink", () => {
     const buf = await sink.collect()
     expect(buf.length).toBeGreaterThan(0)
     expect(fs.existsSync(sink.outputPath)).toBe(false)
+  })
+
+  it("discardAllClips() ends a capture in progress and deletes its temp file", async () => {
+    if (!hasFfmpeg) return
+
+    const sink = createClipSink("test-serial", "wav")
+    await sink.ready
+    sink.write(Buffer.alloc(Math.round(AUDIO_SAMPLE_RATE * 2 * 2 * 0.1)))
+
+    await discardAllClips()
+
+    expect(fs.existsSync(sink.outputPath)).toBe(false)
+  })
+
+  it("discardAllClips() leaves out a clip that was already collected", async () => {
+    if (!hasFfmpeg) return
+
+    const sink = createClipSink("test-serial", "wav")
+    await sink.ready
+    sink.end()
+    await sink.collect().catch(() => {})
+    const discard = vi.spyOn(sink, "discard")
+
+    await discardAllClips()
+
+    expect(discard).not.toHaveBeenCalled()
   })
 })
 

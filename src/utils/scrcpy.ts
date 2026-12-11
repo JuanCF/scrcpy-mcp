@@ -2099,9 +2099,28 @@ async function launchAndConnect(
   return { port, scid, serverProcess, socket, launch }
 }
 
-export async function startSession(
+const pendingStarts = new Set<Promise<ScrcpySession>>()
+let refusingStarts = false
+
+export function startSession(
   serial: string,
   options: ScrcpySessionOptions = {}
+): Promise<ScrcpySession> {
+  if (refusingStarts) {
+    return Promise.reject(new Error("The server is shutting down"))
+  }
+  const start = openSession(serial, options)
+  pendingStarts.add(start)
+  const settle = () => {
+    pendingStarts.delete(start)
+  }
+  start.then(settle, settle)
+  return start
+}
+
+async function openSession(
+  serial: string,
+  options: ScrcpySessionOptions
 ): Promise<ScrcpySession> {
   const serverPath = findScrcpyServer()
   if (!serverPath) {
@@ -2381,7 +2400,7 @@ export async function startSession(
         stopDecoder(decoder)
       }
       session.controlSocket?.destroy()
-      sessions.delete(s)
+      if (sessions.get(s) === session) sessions.delete(s)
     }
     socket.destroy()
     audioSocket?.destroy()
@@ -2425,6 +2444,44 @@ export async function stopSession(serial: string): Promise<void> {
     return
   }
 
+  await closeSession(s, session)
+}
+
+/**
+ * Stops every session, for the server's shutdown. Takes the serials as they
+ * are stored: resolving them again would ask adb about devices that may be
+ * gone (a Wi-Fi device out of reach, an unplugged one). No session can start
+ * once this has begun. A start already under way has set up its port
+ * forwarding but is not stored yet: as each one settles, without waiting for
+ * the others, the session it returned is stopped too, and one that failed has
+ * undone its own forwarding.
+ */
+export async function stopAllSessions(): Promise<void> {
+  refusingStarts = true
+  const closes: Promise<void>[] = []
+  const closing = new Set<ScrcpySession>()
+  const closeOnce = (session: ScrcpySession) => {
+    if (closing.has(session)) return
+    closing.add(session)
+    closes.push(closeSession(session.serial, session))
+  }
+  const closeStored = () => {
+    for (const session of sessions.values()) closeOnce(session)
+  }
+  closeStored()
+  await Promise.allSettled(Array.from(pendingStarts, (start) => start.then((session) => {
+    closeOnce(session)
+    closeStored()
+  })))
+  const results = await Promise.allSettled(closes)
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("[scrcpy] Stopping a session at shutdown failed:", result.reason)
+    }
+  }
+}
+
+async function closeSession(s: string, session: ScrcpySession): Promise<void> {
   if (session.videoSocket) {
     session.videoSocket.destroy()
     session.videoSocket = null
@@ -2457,5 +2514,6 @@ export async function stopSession(serial: string): Promise<void> {
 
   await removePortForwarding(s, SCRCPY_SERVER_PORT)
 
-  sessions.delete(s)
+  // A start that replaced this session may already have stored its successor.
+  if (sessions.get(s) === session) sessions.delete(s)
 }

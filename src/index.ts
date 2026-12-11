@@ -14,6 +14,7 @@ import { registerShellTools } from "./tools/shell.js"
 import { registerFileTools } from "./tools/files.js"
 import { registerVideoTools } from "./tools/video.js"
 import { registerAudioTools } from "./tools/audio.js"
+import { installShutdownHandlers } from "./utils/shutdown.js"
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string }
 
@@ -42,6 +43,7 @@ async function main() {
   const server = createServer()
   const transport = new StdioServerTransport()
   await server.connect(transport)
+  installShutdownHandlers()
   console.error("[scrcpy-mcp] Server running on stdio")
 }
 

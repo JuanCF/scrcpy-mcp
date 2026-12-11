@@ -350,6 +350,13 @@ export function stopMjpegServer(serial: string): boolean {
   return true
 }
 
+/** Stops every MJPEG server and its viewer window, for the server's shutdown. */
+export function stopAllMjpegServers(): void {
+  for (const serial of Array.from(servers.keys())) {
+    stopMjpegServer(serial)
+  }
+}
+
 export function isMjpegServerRunning(serial: string): boolean {
   return servers.has(serial)
 }
