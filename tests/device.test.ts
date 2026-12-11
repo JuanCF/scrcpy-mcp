@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { pickWifiIp, adbConnectSucceeded } from "../src/tools/device.js"
+import { pickWifiIp, adbConnectSucceeded, connectWifiMessage } from "../src/tools/device.js"
 
 // `ip -4 -o addr` as a Galaxy A04e (Android 14) prints it, addresses changed.
 const phoneOnWifi = `1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever
@@ -47,5 +47,23 @@ describe("adbConnectSucceeded", () => {
     expect(adbConnectSucceeded("failed to connect to '192.168.1.23:5555': Connection refused")).toBe(false)
     expect(adbConnectSucceeded("cannot connect to 192.168.1.23:5555: Connection refused (111)")).toBe(false)
     expect(adbConnectSucceeded("")).toBe(false)
+  })
+})
+
+describe("connectWifiMessage", () => {
+  it("says the cable can come out, which serial to use, and what device_list then shows", () => {
+    const message = connectWifiMessage("192.168.1.23:5555", "R83W50SCEDM", false)
+    expect(message).toMatch(/^Connected to 192\.168\.1\.23:5555 over Wi-Fi\./)
+    expect(message).toContain("safe to unplug the USB cable")
+    expect(message).toContain('use it as serial from now on')
+    expect(message).toContain('"192.168.1.23:5555"')
+    expect(message).toContain('the USB serial "R83W50SCEDM" disappears from device_list')
+    expect(message).not.toContain("scrcpy session")
+  })
+
+  it("adds how to restart a session that was stopped for the switch", () => {
+    const message = connectWifiMessage("192.168.1.23:5555", "R83W50SCEDM", true)
+    expect(message).toContain("safe to unplug the USB cable")
+    expect(message).toContain('start a new one with serial "192.168.1.23:5555"')
   })
 })
