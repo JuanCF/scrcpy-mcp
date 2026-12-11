@@ -99,6 +99,9 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
     "#!/bin/sh",
     'if [ "$3" = pull ]; then case "$5" in *slow-fail*) sleep 3; exit 1;; esac; echo recording > "$5" || exit 1; exit 0; fi',
     'if [ "$3" = shell ]; then case "$4" in',
+    '  *"pgrep -f"*"/pgrep-error/"*) pgrep() { return 2; }; eval "$4"; exit $?;;',
+    '  *"pgrep -f"*"/poll-error/"*"echo running"*) pgrep() { return 2; }; eval "$4"; exit $?;;',
+    '  *"pgrep -f"*"/poll-error/"*) pgrep() { return 1; }; eval "$4"; exit $?;;',
     '  *"pgrep -f"*"/slow-stop/"*"echo running"*) echo done; exit 0;;',
     '  *"pgrep -f"*"/slow-stop/"*) sleep 1; exit 0;;',
     '  *"pgrep -f"*"/stop-error/"*) exit 1;;',
@@ -303,12 +306,27 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
     const unwritable = path.join(tmpDir, "no-such-dir", "unfinished.mp4")
     const failed = await stopHandler({ serial: "FAKE13", pullToHost: true, localPath: unwritable })
     expect(failed.isError).toBe(true)
+    expect(failed.content[0].text).toContain("could not confirm that screenrecord finished writing")
     expect(failed.content[0].text).toContain("may not play")
+    expect(failed.content[0].text).not.toContain("within 10 s")
 
     const localPath = path.join(tmpDir, "retried-unfinished.mp4")
     const retried = await stopHandler({ serial: "FAKE13", pullToHost: true, localPath })
     expect(retried.structuredContent?.success).toBe(true)
     expect(retried.content[0].text).toContain("may not play")
     expect(retried.content[0].text).toContain(`saved to ${localPath}`)
+  })
+
+  it("warns when the device process lookup or status poll fails", async () => {
+    for (const [serial, remotePath] of [
+      ["FAKE14", "/pgrep-error/rec.mp4"],
+      ["FAKE15", "/poll-error/rec.mp4"],
+    ]) {
+      await handler({ serial, remotePath })
+      const stopped = await stopHandler({ serial })
+      expect(stopped.structuredContent?.success).toBe(true)
+      expect(stopped.content[0].text).toContain("could not confirm that screenrecord finished writing")
+      expect(stopped.content[0].text).toContain("may not play")
+    }
   })
 })

@@ -20,18 +20,20 @@ function sleep(ms: number): Promise<void> {
 async function recordedBytes(timeoutMs: number): Promise<number> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const result = await callTool("shell_exec", { command: `stat -c %s ${REMOTE_PATH} 2>/dev/null || echo 0` })
+    const result = await callTool("shell_exec", {
+      command: `if [ -e ${REMOTE_PATH} ]; then stat -c %s ${REMOTE_PATH}; else echo 0; fi`,
+    })
     expect(result.isError, `checking the recording size failed: ${JSON.stringify(result.content)}`).toBeFalsy()
     const data = result.structuredContent as { output?: string } | undefined
-    expect(data?.output, "checking the recording size returned no output").toBeDefined()
-    const size = parseInt(data!.output!, 10) || 0
+    expect(data?.output, "checking the recording size returned invalid output").toMatch(/^\d+$/)
+    const size = Number(data!.output)
     if (size > 0 || Date.now() >= deadline) return size
     await sleep(500)
   }
 }
 
 describe("Screen recording", () => {
-  let dir: string
+  let dir = ""
 
   beforeAll(async () => {
     await connectClient()
@@ -45,8 +47,11 @@ describe("Screen recording", () => {
       await callTool("shell_exec", { command: `rm -f ${REMOTE_PATH}` })
       await callTool("key_event", { keycode: "HOME" })
     } finally {
-      rmSync(dir, { recursive: true, force: true })
-      await disconnectClient()
+      try {
+        if (dir) rmSync(dir, { recursive: true, force: true })
+      } finally {
+        await disconnectClient()
+      }
     }
   }, 30000)
 

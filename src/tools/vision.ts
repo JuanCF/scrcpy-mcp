@@ -89,7 +89,7 @@ async function stopScreenrecordOnDevice(serial: string, remotePath: string): Pro
   // Not `pkill -f`: toybox's pkill also signals the shell running it.
   await execAdbShell(
     serial,
-    `p=$(pgrep -f ${pattern}); [ -n "$p" ] && kill -INT $p; true`,
+    `p=$(pgrep -f ${pattern}); status=$?; [ "$status" -le 1 ] || exit "$status"; [ -z "$p" ] || kill -INT $p`,
     Math.max(1, deadline - Date.now()),
   )
   for (;;) {
@@ -97,7 +97,7 @@ async function stopScreenrecordOnDevice(serial: string, remotePath: string): Pro
     if (remaining <= 0) return false
     const state = await execAdbShell(
       serial,
-      `pgrep -f ${pattern} >/dev/null && echo running || echo done`,
+      `pgrep -f ${pattern} >/dev/null; status=$?; if [ "$status" -eq 0 ]; then echo running; elif [ "$status" -eq 1 ]; then echo done; else exit "$status"; fi`,
       remaining,
     )
     if (state === "done") return true
@@ -377,7 +377,7 @@ export function registerVisionTools(server: McpServer) {
       const { remotePath } = collected;
       const summary = collected.stoppedByStop
         ? "Recording stopped" + (collected.finishedWriting === false
-          ? ` (screenrecord did not finish writing within ${SCREEN_RECORD_FINISH_TIMEOUT_MS / 1000} s, so the file may not play)`
+          ? " (could not confirm that screenrecord finished writing, so the file may not play)"
           : "")
         : describeFinishedRecording(s, collected).replace(/\.$/, "");
 
