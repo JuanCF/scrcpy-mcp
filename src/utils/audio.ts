@@ -228,7 +228,26 @@ export function playbackArgs(ffplay: string = findFfplay()): string[] {
   ]
 }
 
+let shuttingDown = false
+
+/**
+ * Refuses every audio process started from now on, for the server's shutdown:
+ * a start tool still awaiting (a session restart, the free-space check) would
+ * otherwise spawn ffmpeg or ffplay after the shutdown swept the running ones,
+ * and that process would outlive the server.
+ */
+export function refuseNewAudioProcesses(): void {
+  shuttingDown = true
+}
+
+function assertNotShuttingDown(): void {
+  if (shuttingDown) {
+    throw new Error("The server is shutting down")
+  }
+}
+
 export function createPlaybackSink(serial: string): PlaybackSink {
+  assertNotShuttingDown()
   const ffplay = findFfplay()
   const proc = spawn(ffplay, playbackArgs(ffplay))
 
@@ -437,6 +456,7 @@ function createEncoderSink(
   outputPath: string,
   encoderArgs: string[]
 ): EncoderSink {
+  assertNotShuttingDown()
   const proc = spawn(findFfmpeg(), [
     "-hide_banner",
     "-loglevel", "error",

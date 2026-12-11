@@ -1,6 +1,6 @@
 import { stopAllSessions } from "./scrcpy.js"
 import { stopAllMjpegServers } from "./mjpeg.js"
-import { discardAllClips, finishAllRecordings } from "./audio.js"
+import { discardAllClips, finishAllRecordings, refuseNewAudioProcesses } from "./audio.js"
 
 export const SHUTDOWN_TIMEOUT_MS = 5000
 
@@ -21,9 +21,11 @@ export interface ShutdownOptions {
 /**
  * Stops the MJPEG servers (and their viewer windows), then every session;
  * waits for audio recordings to finish their files and deletes the temp files
- * of audio clips still being captured.
+ * of audio clips still being captured. No audio process can start once this
+ * has begun, so the recordings and clips it sweeps are all there will be.
  */
 export async function stopEverything(): Promise<void> {
+  refuseNewAudioProcesses()
   try {
     stopAllMjpegServers()
   } catch (err) {
