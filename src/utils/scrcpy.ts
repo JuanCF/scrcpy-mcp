@@ -534,6 +534,19 @@ function spawnDecoder(
   return ffmpeg
 }
 
+type FrameSizeListener = (serial: string, size: FrameSize) => void
+const frameSizeListeners = new Set<FrameSizeListener>()
+
+/**
+ * Be told when a session's frames change size (the device rotated), once the
+ * first frame at the new size is available. Returns a function that removes
+ * the listener.
+ */
+export function onFrameSizeChange(listener: FrameSizeListener): () => void {
+  frameSizeListeners.add(listener)
+  return () => frameSizeListeners.delete(listener)
+}
+
 function writeToDecoder(decoder: ChildProcess | null, data: Buffer): void {
   if (!decoder?.stdin || decoder.stdin.destroyed) return
   try { decoder.stdin.write(data) } catch { /* EPIPE handled in spawnDecoder */ }
@@ -573,7 +586,21 @@ function startVideoStream(
   // The first frame also means the scrcpy server's PositionMapper (set via
   // onNewVirtualDisplay) is initialized, so touch events sent from now on are
   // not silently discarded for a size mismatch.
+  // The size a restarted decoder's frames have, until its first frame tells
+  // the listeners.
+  let resizedTo: FrameSize | null = null
   const onFrame = (): void => {
+    if (resizedTo) {
+      const size = resizedTo
+      resizedTo = null
+      for (const listener of frameSizeListeners) {
+        try {
+          listener(session.serial, size)
+        } catch (error) {
+          console.error(`[scrcpy] [${session.serial}] frame size listener failed:`, (error as Error).message)
+        }
+      }
+    }
     if (firstFrameReceived) return
     console.error(`[scrcpy] [${session.serial}] First video frame received, session fully ready`)
     markReady()
@@ -587,14 +614,16 @@ function startVideoStream(
   // every later frame into the first size. A new decoder is started at the new
   // SPS instead. Runs on every chunk whether or not a decoder is alive: input
   // keeps working without one, and it needs the current frame size to do so.
-  const change: { fromSps: Buffer | null } = { fromSps: null }
-  const scanFrameSize = trackFrameSize(session, (_size, fromSps) => {
+  const change: { fromSps: Buffer | null; size: FrameSize | null } = { fromSps: null, size: null }
+  const scanFrameSize = trackFrameSize(session, (size, fromSps) => {
     change.fromSps = fromSps
+    change.size = size
   })
 
-  const restartDecoder = (fromSps: Buffer): void => {
+  const restartDecoder = (fromSps: Buffer, size: FrameSize): void => {
     const previous = session.videoProcess
     if (!previous) return
+    resizedTo = size
     // Until the new decoder's first frame, screenshots fall back to adb
     // instead of returning the last frame of the old orientation.
     session.frameBuffer = null
@@ -609,9 +638,10 @@ function startVideoStream(
   // from here.)
   const feed = (chunk: Buffer): void => {
     change.fromSps = null
+    change.size = null
     scanFrameSize(chunk)
-    if (change.fromSps) {
-      restartDecoder(change.fromSps)
+    if (change.fromSps && change.size) {
+      restartDecoder(change.fromSps, change.size)
       return
     }
     writeToDecoder(session.videoProcess, chunk)

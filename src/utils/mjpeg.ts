@@ -1,6 +1,6 @@
 import http from "http"
 import { spawn, execFile } from "child_process"
-import { getLatestFrame, getSession } from "./scrcpy.js"
+import { getLatestFrame, getSession, onFrameSizeChange } from "./scrcpy.js"
 import { findFfplay } from "./ffmpeg.js"
 import { describeExit, earlyExit, outputTail } from "./process.js"
 
@@ -43,6 +43,13 @@ const servers = new Map<string, MjpegEntry>()
 const BOUNDARY = "scrcpy_frame"
 const FRAME_INTERVAL_MS = 33 // ~30 fps
 
+function mjpegPart(frame: Buffer): Buffer {
+  const header = Buffer.from(
+    `--${BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`
+  )
+  return Buffer.concat([header, frame, Buffer.from("\r\n")])
+}
+
 export async function startMjpegServer(serial: string, port: number): Promise<string> {
   if (servers.has(serial)) stopMjpegServer(serial)
 
@@ -56,6 +63,16 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
     })
     clients.add(res)
     res.on("close", () => clients.delete(res))
+    // New frames only come when the screen changes, so a client that connects
+    // to a still screen (a viewer reopened after a rotation, say) would wait
+    // for one. Send it the current frame right away.
+    res.flushHeaders()
+    const frame = getLatestFrame(serial)
+    if (frame) {
+      try { res.write(mjpegPart(frame)) } catch (err) {
+        console.error(`[mjpeg] Failed to write to client for ${serial}:`, err)
+      }
+    }
   })
 
   // Wait for listen to succeed; reject immediately on bind error
@@ -75,11 +92,7 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
     if (!frame || frame === lastFrame) return
     lastFrame = frame
 
-    const header = Buffer.from(
-      `--${BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`
-    )
-    const tail = Buffer.from("\r\n")
-    const chunk = Buffer.concat([header, frame, tail])
+    const chunk = mjpegPart(frame)
 
     for (const res of clients) {
       try { res.write(chunk) } catch (err) {
@@ -142,7 +155,109 @@ export function hasViewerDisplay(
   return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY || env.SDL_VIDEODRIVER)
 }
 
-export async function startStreamViewer(serial: string, url: string): Promise<ViewerResult> {
+export interface WindowPosition {
+  left: number
+  top: number
+}
+
+const VIEWER_TITLE = "scrcpy-mcp"
+
+/**
+ * The viewer windows in `xwininfo -root -tree` output, each with the position
+ * to give ffplay's -left/-top to put a window where it is. That is the window
+ * manager's frame, not the picture: the frame starts at the window's absolute
+ * position minus its position inside the frame. A window that is a child of
+ * the root (no window manager frame) has the two equal, and is placed by its
+ * own position. Exported for tests.
+ */
+export function parseViewerWindows(tree: string): Array<{ id: string } & WindowPosition> {
+  const line = new RegExp(
+    `^\\s*(0x[0-9a-f]+) "${VIEWER_TITLE}":.*\\s\\d+x\\d+\\+(-?\\d+)\\+(-?\\d+)\\s+\\+(-?\\d+)\\+(-?\\d+)\\s*$`,
+    "gm"
+  )
+  return [...tree.matchAll(line)].map((match) => {
+    const [relX, relY, absX, absY] = match.slice(2).map(Number)
+    const framed = relX !== absX || relY !== absY
+    return {
+      id: match[1],
+      left: framed ? absX - relX : absX,
+      top: framed ? absY - relY : absY,
+    }
+  })
+}
+
+function execText(command: string, args: string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(command, args, { timeout: 2000 }, (err, stdout) => resolve(err ? null : stdout))
+  })
+}
+
+/**
+ * Where the viewer window of this ffplay process is, on X11, so a viewer
+ * reopened after a rotation can go back there. Best effort: null without a
+ * display, xwininfo or xprop, or when the window is not found.
+ */
+async function viewerWindowPosition(pid: number): Promise<WindowPosition | null> {
+  if (process.platform !== "linux" || !process.env.DISPLAY) return null
+  const tree = await execText("xwininfo", ["-root", "-tree"])
+  if (!tree) return null
+  for (const window of parseViewerWindows(tree)) {
+    const owner = await execText("xprop", ["-id", window.id, "_NET_WM_PID"])
+    if (owner?.match(/=\s*(\d+)/)?.[1] === String(pid)) {
+      return { left: window.left, top: window.top }
+    }
+  }
+  return null
+}
+
+// Viewer restarts per device, run one at a time: two rotations in a row must
+// not leave two windows open.
+const viewerRestarts = new Map<string, Promise<void>>()
+
+/**
+ * Reopen a device's viewer where it was, so ffplay sizes its window from the
+ * current frame. ffplay sizes the window from its first frame and then keeps
+ * it, so after a rotation it would letterbox the turned picture inside the
+ * old window.
+ */
+function restartStreamViewer(serial: string): Promise<void> {
+  const previous = viewerRestarts.get(serial) ?? Promise.resolve()
+  const next = previous.then(async () => {
+    const session = getSession(serial)
+    const port = getMjpegPort(serial)
+    const viewer = session?.viewerProcess
+    if (!viewer || viewer.killed || port === null) return
+    const position = viewer.pid ? await viewerWindowPosition(viewer.pid) : null
+    // The stream may have been stopped or restarted during the lookup; a
+    // viewer reopened then would replace a live one or point at a closed URL.
+    const unchanged = getSession(serial) === session &&
+      session.viewerProcess === viewer &&
+      getMjpegPort(serial) === port
+    if (!unchanged) return
+    const result = await startStreamViewer(serial, `http://127.0.0.1:${port}`, position ?? undefined)
+    if (!result.opened) {
+      console.error(`[viewer] Could not reopen the viewer for ${serial} after a rotation: ${result.reason}`)
+    }
+  })
+  const settled = next.catch((error) => {
+    console.error(`[viewer] Reopening the viewer for ${serial} failed:`, (error as Error).message)
+  })
+  viewerRestarts.set(serial, settled)
+  void settled.then(() => {
+    if (viewerRestarts.get(serial) === settled) viewerRestarts.delete(serial)
+  })
+  return settled
+}
+
+onFrameSizeChange((serial) => {
+  void restartStreamViewer(serial)
+})
+
+export async function startStreamViewer(
+  serial: string,
+  url: string,
+  position?: WindowPosition
+): Promise<ViewerResult> {
   const session = getSession(serial)
   if (!session) return { opened: false, reason: "no scrcpy session for this device" }
 
@@ -163,7 +278,8 @@ export async function startStreamViewer(serial: string, url: string): Promise<Vi
   const visualId = await resolveX11VisualId()
 
   const viewer = spawn(findFfplay(), [
-    "-window_title", "scrcpy-mcp",
+    "-window_title", VIEWER_TITLE,
+    ...(position ? ["-left", String(position.left), "-top", String(position.top)] : []),
     "-loglevel", "error",
     "-f", "mpjpeg",        // MIME multipart-JPEG demuxer (multipart/x-mixed-replace)
     "-fflags", "nobuffer", // low latency: don't buffer input
