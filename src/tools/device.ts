@@ -413,7 +413,7 @@ export function registerDeviceTools(server: McpServer) {
   server.registerTool(
     "rotate_device",
     {
-      description: "Rotate the device screen between portrait and landscape (requires active scrcpy session). Returns once the screen has turned, at most 3 s; the message says if it did not (the app in front may be locked to one orientation).",
+      description: "Rotate the device screen between portrait and landscape (requires active scrcpy session). When the session has video, it returns once the screen has turned, at most 3 s, and the message says if it did not (the app in front may be locked to one orientation); without video it returns as soon as the rotation is sent.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
       },

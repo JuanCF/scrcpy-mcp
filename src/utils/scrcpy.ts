@@ -214,10 +214,19 @@ export function sendControlMessage(serial: string, message: Buffer): void {
     throw new Error(`No active scrcpy session for device ${serial}`)
   }
   session.controlSocket.write(message)
+  if (changesScreen(message)) session.lastInputAt = Date.now()
+}
+
+/**
+ * Whether a control message can change the screen: everything but clipboard
+ * reads and clipboard writes that do not paste. Exported for tests.
+ */
+export function changesScreen(message: Buffer): boolean {
   const type = message[0]
-  if (type !== CONTROL_MSG_TYPE_GET_CLIPBOARD && type !== CONTROL_MSG_TYPE_SET_CLIPBOARD) {
-    session.lastInputAt = Date.now()
-  }
+  if (type === CONTROL_MSG_TYPE_GET_CLIPBOARD) return false
+  // serializeSetClipboard puts the paste flag at byte 9.
+  if (type === CONTROL_MSG_TYPE_SET_CLIPBOARD) return message[9] === 1
+  return true
 }
 
 // Screenshots are taken from the last decoded frame, which is returned at

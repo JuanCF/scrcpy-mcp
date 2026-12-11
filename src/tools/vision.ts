@@ -115,7 +115,7 @@ export function registerVisionTools(server: McpServer) {
   server.registerTool(
     "screenshot",
     {
-      description: "Take a screenshot of the Android device screen. Returns the image as base64. Right after an input (tap, key, text, rotation, app start) it first waits for the screen to settle, at most 2 s, so the image shows the result of that input.",
+      description: "Take a screenshot of the Android device screen. Returns the image as base64. With a scrcpy session, right after an input (tap, key, text, rotation, app start) it first waits for the screen to settle, at most 2 s, so the image shows the result of that input.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
       },

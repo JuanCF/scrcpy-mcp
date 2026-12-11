@@ -1,10 +1,31 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import {
+  changesScreen,
   recordFrameTiming,
+  serializeGetClipboard,
+  serializeInjectKeycode,
+  serializeRotateDevice,
+  serializeSetClipboard,
   settleDelay,
   waitForFrameSizeChange,
   waitForScreenToSettle,
 } from "../src/utils/scrcpy.js"
+
+describe("changesScreen", () => {
+  it("counts input and rotation messages", () => {
+    expect(changesScreen(serializeInjectKeycode(0, 4))).toBe(true)
+    expect(changesScreen(serializeRotateDevice())).toBe(true)
+  })
+
+  it("leaves out clipboard reads and writes that do not paste", () => {
+    expect(changesScreen(serializeGetClipboard())).toBe(false)
+    expect(changesScreen(serializeSetClipboard(1n, "hello"))).toBe(false)
+  })
+
+  it("counts a clipboard write that pastes into the focused field", () => {
+    expect(changesScreen(serializeSetClipboard(1n, "hello", true))).toBe(true)
+  })
+})
 
 describe("recordFrameTiming", () => {
   it("marks a frame that arrives close behind another as busy", () => {
