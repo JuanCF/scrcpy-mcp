@@ -6,6 +6,22 @@ Connect any MCP-compatible AI assistant (Claude Code, OpenCode, Cursor, VS Code 
 
 [![MCP Badge](https://lobehub.com/badge/mcp/juancf-scrcpy-mcp)](https://lobehub.com/mcp/juancf-scrcpy-mcp)
 
+## Demo
+
+Two unedited Claude Code sessions with scrcpy-mcp on a Samsung Galaxy A04e. The prompts are plain language and never name a tool: the agent picks the tools itself.
+
+### Give your AI agent eyes and hands on Android (3 min)
+
+The agent finds the phone and opens a live view of its screen. It turns on dark mode from Settings, copies a link in the browser and reads the phone's clipboard. Then it switches to Wi-Fi and keeps working after the USB cable is unplugged.
+
+https://github.com/user-attachments/assets/c5831ed2-cec9-4ff3-aaff-e349d161c7c2
+
+### Testing and debugging an app (7 min, with sound)
+
+The agent installs an APK and tests its signup flow like a QA tester, reporting the bugs it finds. It finds the crash in the device logs and checks the form in landscape. Then it records the screen while it reproduces the crash, and streams and records the phone's audio on the computer.
+
+https://github.com/user-attachments/assets/a58c8244-5ee4-4520-b981-50f4a667e26b
+
 ## Features
 
 - **44 tools** covering screenshots, input, apps, UI automation, shell, files, clipboard, video streaming, and audio streaming/recording
