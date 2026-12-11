@@ -197,7 +197,7 @@ export function registerClipboardTools(server: McpServer): void {
   server.registerTool(
     "clipboard_get",
     {
-      description: "Get the current clipboard content from the device. Uses scrcpy GET_CLIPBOARD when a session is active (works on Android 10+), falls back to ADB clipboard commands.",
+      description: "Get the current clipboard content from the device. Uses scrcpy GET_CLIPBOARD when a session is active (works on Android 10+), falls back to ADB clipboard commands. Right after an input (such as a tap on Copy) it first waits until 1 s after that input, so the app has written the clipboard.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
       },
@@ -216,6 +216,7 @@ export function registerClipboardTools(server: McpServer): void {
     async ({ serial }) => {
       try {
         const s = await resolveSerial(serial)
+        let scrcpyGotNoText = false
 
         if (hasActiveSession(s)) {
           try {
@@ -237,6 +238,7 @@ export function registerClipboardTools(server: McpServer): void {
                 structuredContent: structured,
               }
             }
+            scrcpyGotNoText = true
             console.error("[clipboard_get] scrcpy returned null, trying ADB fallback")
           } catch (error) {
             const err = error as Error
@@ -253,6 +255,14 @@ export function registerClipboardTools(server: McpServer): void {
           }
         }
 
+        // The scrcpy server answers only when the clipboard holds text, so
+        // its silence most often means an empty clipboard (Android 13+ clears
+        // it after a while), not a refusal: say so, before the ADB refusal
+        // that always follows on Android 10+.
+        const noText = scrcpyGotNoText
+          ? "The scrcpy server sent no clipboard text: the clipboard is empty or holds no text (Android 13+ also clears it after a while), or this device refuses the read even over scrcpy. Copy the text again, then read it. "
+          : ""
+
         // A refusal by the clipboard service is a permanent property of the
         // device, not a transport failure, so it carries its own reason and
         // Binder code — callers (and the integration suite) can tell the two
@@ -262,11 +272,11 @@ export function registerClipboardTools(server: McpServer): void {
             error: true,
             reason: CLIPBOARD_READ_REFUSED,
             code: adb.refusal.code,
-            message: `The device clipboard service refused the read: ${formatParcelException(adb.refusal)}. Since Android 10 the clipboard is readable only by the foreground app or the default IME, and some vendor builds refuse it even over scrcpy.`,
+            message: `${noText}The device clipboard service refused the read: ${formatParcelException(adb.refusal)}. Since Android 10 the clipboard is readable only by the foreground app or the default IME, and some vendor builds refuse it even over scrcpy.`,
           }
           : {
             error: true,
-            message: "Could not retrieve clipboard content. On Android 10+ the clipboard is readable only by the foreground app or the default IME; start a scrcpy session, and note that some vendor builds refuse the read entirely.",
+            message: noText + "Could not retrieve clipboard content. On Android 10+ the clipboard is readable only by the foreground app or the default IME; start a scrcpy session, and note that some vendor builds refuse the read entirely.",
           }
 
         return {
