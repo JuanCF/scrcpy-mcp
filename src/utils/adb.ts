@@ -218,3 +218,13 @@ export async function getDeviceProperty(
 ): Promise<string> {
   return execAdbShell(serial, `getprop ${property}`);
 }
+
+/**
+ * Whether adb reaches the device over the network rather than USB: an
+ * `adb connect` address (host:port, [IPv6]:port) or a wireless-debugging mDNS
+ * name. Emulator serials (emulator-5554) are not.
+ */
+export function isNetworkSerial(serial: string): boolean {
+  return /^(\[[0-9a-f:.]+\]|[^\s:[\]]+):\d+$/i.test(serial) ||
+    serial.includes("._adb-tls-connect._tcp");
+}

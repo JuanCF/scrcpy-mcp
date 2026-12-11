@@ -9,6 +9,10 @@ import {
   serializeRotateDevice,
   serializeSetClipboard,
   settleDelay,
+  settleTiming,
+  NETWORK_SETTLE,
+  USB_SETTLE,
+  type SettleTiming,
   waitForFrameSizeChange,
   waitForScreenToSettle,
 } from "../src/utils/scrcpy.js"
@@ -161,6 +165,49 @@ describe("settleDelay", () => {
     const session = { lastInputAt: 1000, awaitingFrame: true, videoAvailable: false }
     expect(settleDelay(session, 1010)).toBe(590)
     expect(settleDelay(session, 1600)).toBe(0)
+  })
+})
+
+describe("settleTiming", () => {
+  it("waits longer for a device reached over the network", () => {
+    expect(settleTiming("R83W50SCEDM")).toBe(USB_SETTLE)
+    expect(settleTiming("192.168.68.132:5555")).toBe(NETWORK_SETTLE)
+    expect(settleDelay({ lastInputAt: 1000 }, 1010, NETWORK_SETTLE)).toBe(990)
+  })
+})
+
+describe("settling over Wi-Fi", () => {
+  // Frame arrivals (ms after a Home press, Samsung Internet -> home screen) on
+  // a Galaxy A04e over adb Wi-Fi, five trials. Frames of the old screen keep
+  // arriving in bursts after the input; `change` is the first frame showing
+  // the home screen.
+  const trials = [
+    { change: 721, frames: [48, 111, 159, 166, 200, 227, 263, 300, 365, 371, 404, 454, 473, 520, 562, 570, 605, 721, 753, 764, 865, 968, 1074, 1174, 1277, 1380] },
+    { change: 580, frames: [135, 191, 224, 244, 281, 337, 352, 424, 446, 496, 522, 526, 580, 676, 784, 881, 1282, 1285, 1291] },
+    { change: 1448, frames: [638, 657, 661, 669, 706, 709, 717, 737, 1010, 1443, 1445, 1448, 1452, 1456, 1459, 1464, 1696, 1700, 1704, 1706, 2066, 2092] },
+    { change: 1398, frames: [401, 804, 812, 818, 841, 846, 850, 854, 859, 1357, 1358, 1366, 1398, 1403, 1411, 1412, 1441, 1498, 1591] },
+    { change: 753, frames: [103, 139, 202, 248, 250, 288, 338, 388, 437, 439, 455, 491, 503, 652, 753, 832, 934, 1015, 1146, 1240, 1340, 1441] },
+  ]
+
+  /** When a screenshot taken right after the input would return. */
+  function settledAt(frames: number[], timing: SettleTiming): number {
+    const input = 10_000
+    const session: FrameState & { videoAvailable: boolean } = { lastFrameAt: input - 100, videoAvailable: true }
+    noteInput(session, input)
+    for (let t = 0; ; t++) {
+      for (const at of frames) if (at === t) recordFrameTiming(session, input + t)
+      if (settleDelay(session, input + t, timing) === 0) return t
+    }
+  }
+
+  it("with the USB timing, returned the old screen once in five trials", () => {
+    expect(settledAt(trials[2].frames, USB_SETTLE)).toBeLessThan(trials[2].change)
+  })
+
+  it("with the network timing, waits for the new screen in every trial", () => {
+    for (const { frames, change } of trials) {
+      expect(settledAt(frames, NETWORK_SETTLE)).toBeGreaterThanOrEqual(change)
+    }
   })
 })
 

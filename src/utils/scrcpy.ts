@@ -3,7 +3,7 @@ import * as net from "net"
 import * as path from "path"
 import { StringDecoder } from "string_decoder"
 import * as fs from "fs"
-import { execAdb, execAdbShell, resolveSerial, getScreenSize } from "./adb.js"
+import { execAdb, execAdbShell, resolveSerial, getScreenSize, isNetworkSerial } from "./adb.js"
 import { findFfmpeg } from "./ffmpeg.js"
 import { launcherEnabled, pushLauncher } from "./launcher.js"
 import { createSpsScanner, FrameSize } from "./h264.js"
@@ -255,9 +255,27 @@ export function changesScreen(message: Buffer): boolean {
 // the first frame after an input can take over 600 ms to arrive, so with
 // video the screen is never taken as settled before a frame has arrived since
 // the input.
-const SETTLE_QUIET_MS = 600
-const SETTLE_MAX_MS = 2000
+//
+// Over Wi-Fi that is not enough: frames of the screen from before the input
+// keep arriving in bursts after it, and the change itself showed up to 1.45 s
+// after a Home press (A04e, 5 trials). A burst of old frames counted as the
+// input's first effect, and the screen was taken as settled 600 ms after it,
+// before the change arrived (1 trial in 5). On a network transport the quiet
+// time is 1 s and the cap 3 s: then all 5 trials, and 15 more on the device,
+// gave the new screen.
+export interface SettleTiming {
+  quietMs: number
+  maxMs: number
+}
+
+export const USB_SETTLE: SettleTiming = { quietMs: 600, maxMs: 2000 }
+export const NETWORK_SETTLE: SettleTiming = { quietMs: 1000, maxMs: 3000 }
 const BUSY_FRAME_GAP_MS = 80
+
+/** The settle timing for a device's transport. Exported for tests. */
+export function settleTiming(serial: string): SettleTiming {
+  return isNetworkSerial(serial) ? NETWORK_SETTLE : USB_SETTLE
+}
 
 /**
  * The longest gap between two frames that still means the screen is being
@@ -291,36 +309,38 @@ export function recordFrameTiming(
 
 /**
  * How long to wait before the screen can be taken as settled after the last
- * input: SETTLE_QUIET_MS after the input or the last busy frame since it,
- * whichever is later, and never more than SETTLE_MAX_MS after the input (a
+ * input: timing.quietMs after the input or the last busy frame since it,
+ * whichever is later, and never more than timing.maxMs after the input (a
  * video or an animation never settles). With video, not before a frame has
  * arrived since the input. 0 when there is nothing to wait for. Exported for
  * tests.
  */
 export function settleDelay(
   session: Pick<ScrcpySession, "lastInputAt" | "lastBusyFrameAt" | "awaitingFrame" | "videoAvailable">,
-  now: number
+  now: number,
+  timing: SettleTiming = USB_SETTLE
 ): number {
   const input = session.lastInputAt
   if (input === undefined) return 0
-  const limit = input + SETTLE_MAX_MS
+  const limit = input + timing.maxMs
   if (session.videoAvailable === true && session.awaitingFrame) {
     return Math.max(0, limit - now)
   }
   const busy = session.lastBusyFrameAt !== undefined && session.lastBusyFrameAt > input
     ? session.lastBusyFrameAt
     : input
-  const readyAt = Math.min(busy + SETTLE_QUIET_MS, limit)
+  const readyAt = Math.min(busy + timing.quietMs, limit)
   return Math.max(0, readyAt - now)
 }
 
 /** Wait until the screen has settled after the last input (see settleDelay). Returns ms waited. */
 export async function waitForScreenToSettle(serial: string): Promise<number> {
   const start = Date.now()
+  const timing = settleTiming(serial)
   for (;;) {
     const session = sessions.get(serial)
     if (!session) break
-    const delay = settleDelay(session, Date.now())
+    const delay = settleDelay(session, Date.now(), timing)
     if (delay <= 0) break
     await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 50)))
   }

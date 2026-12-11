@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { parseDeviceList } from "../src/utils/adb.js"
+import { isNetworkSerial, parseDeviceList } from "../src/utils/adb.js"
 
 describe("parseDeviceList", () => {
   it("parses Unix LF output", () => {
@@ -105,5 +105,20 @@ describe("parseDeviceList", () => {
         state: "unauthorized",
       },
     ])
+  })
+})
+
+describe("isNetworkSerial", () => {
+  it("recognises adb connect addresses and wireless-debugging names", () => {
+    expect(isNetworkSerial("192.168.68.132:5555")).toBe(true)
+    expect(isNetworkSerial("phone.local:5555")).toBe(true)
+    expect(isNetworkSerial("[fe80::1]:5555")).toBe(true)
+    expect(isNetworkSerial("adb-R83W50SCEDM-Ab12Cd._adb-tls-connect._tcp")).toBe(true)
+  })
+
+  it("does not take USB or emulator serials for network ones", () => {
+    expect(isNetworkSerial("R83W50SCEDM")).toBe(false)
+    expect(isNetworkSerial("emulator-5554")).toBe(false)
+    expect(isNetworkSerial("A1NGAR1830201240")).toBe(false)
   })
 })
