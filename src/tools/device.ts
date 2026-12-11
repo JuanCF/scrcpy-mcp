@@ -19,8 +19,12 @@ import {
   serializeExpandNotificationPanel,
   serializeExpandSettingsPanel,
   serializeCollapsePanels,
+  waitForFrameSizeChange,
 } from "../utils/scrcpy.js"
 import { stopMjpegServer } from "../utils/mjpeg.js"
+
+// How long rotate_device waits for the frames to change orientation.
+const ROTATE_WAIT_MS = 3000
 
 const requireActiveSession = (
   serial: string,
@@ -409,7 +413,7 @@ export function registerDeviceTools(server: McpServer) {
   server.registerTool(
     "rotate_device",
     {
-      description: "Rotate the device screen (requires active scrcpy session)",
+      description: "Rotate the device screen between portrait and landscape (requires active scrcpy session). When the session has video, it returns once the screen has turned, at most 3 s, and the message says if it did not (the app in front may be locked to one orientation); without video it returns as soon as the rotation is sent.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
       },
@@ -432,8 +436,19 @@ export function registerDeviceTools(server: McpServer) {
           return toolError(sessionError.message)
         }
 
+        // Wait for the frames to turn, so the next screenshot or tap sees the
+        // new orientation: on the device the rotation starts about 0.6 s later.
+        const turned = getSession(s)?.videoSocket ? waitForFrameSizeChange(s, ROTATE_WAIT_MS) : null
         sendControlMessage(s, serializeRotateDevice())
-        return actionOk(`Device rotated for ${s}`)
+        if (!turned) return actionOk(`Rotation sent to ${s}`)
+        const size = await turned
+        if (!size) {
+          return actionOk(
+            `Rotation sent to ${s}, but the screen did not change orientation within ${ROTATE_WAIT_MS / 1000} s. ` +
+              "The app in front may be locked to one orientation; take a screenshot to check."
+          )
+        }
+        return actionOk(`Device rotated for ${s}: the screen is now ${size.width > size.height ? "landscape" : "portrait"}`)
       } catch (error) {
         const err = error as Error
         return toolError(`Failed to rotate device: ${err.message}`, { serial: s || "unknown" })

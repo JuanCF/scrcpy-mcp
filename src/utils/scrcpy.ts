@@ -214,6 +214,112 @@ export function sendControlMessage(serial: string, message: Buffer): void {
     throw new Error(`No active scrcpy session for device ${serial}`)
   }
   session.controlSocket.write(message)
+  if (changesScreen(message)) session.lastInputAt = Date.now()
+}
+
+/**
+ * Whether a control message can change the screen: everything but clipboard
+ * reads and clipboard writes that do not paste. Exported for tests.
+ */
+export function changesScreen(message: Buffer): boolean {
+  const type = message[0]
+  if (type === CONTROL_MSG_TYPE_GET_CLIPBOARD) return false
+  // serializeSetClipboard puts the paste flag at byte 9.
+  if (type === CONTROL_MSG_TYPE_SET_CLIPBOARD) return message[9] === 1
+  return true
+}
+
+// Screenshots are taken from the last decoded frame, which is returned at
+// once. After an input the device needs a moment to redraw, so a screenshot
+// taken right after it would show the screen from before. Measured on a
+// Galaxy A04e: a tap shows its first change after about 150 ms, a Settings row
+// pauses up to about 340 ms between its press feedback and the page change,
+// and the whole change can take 1.8 s. While the screen is being redrawn
+// frames arrive 33 ms apart (about 66 ms while an app starts); when it is
+// still, the encoder only sends a frame about every 100 ms while it refines
+// the image, then none.
+const SETTLE_QUIET_MS = 400
+const SETTLE_MAX_MS = 2000
+const BUSY_FRAME_GAP_MS = 80
+
+/**
+ * The longest gap between two frames that still means the screen is being
+ * redrawn. A low max_fps spaces even an animation's frames out (200 ms at
+ * 5 fps), past the encoder's refinement frames: then every frame counts as
+ * busy, so screenshots wait for the frames to stop (or the 2 s cap) instead of
+ * returning in the middle of an animation. Exported for tests.
+ */
+export function busyFrameGap(maxFps?: number): number {
+  if (!maxFps || maxFps <= 0) return BUSY_FRAME_GAP_MS
+  return Math.max(BUSY_FRAME_GAP_MS, Math.ceil(1500 / maxFps))
+}
+
+/** Note a decoded frame's arrival, to tell when the screen is being redrawn. Exported for tests. */
+export function recordFrameTiming(
+  session: Pick<ScrcpySession, "lastFrameAt" | "lastBusyFrameAt">,
+  now: number,
+  busyGapMs = BUSY_FRAME_GAP_MS
+): void {
+  if (session.lastFrameAt !== undefined && now - session.lastFrameAt <= busyGapMs) {
+    session.lastBusyFrameAt = now
+  }
+  session.lastFrameAt = now
+}
+
+/**
+ * How long to wait before the screen can be taken as settled after the last
+ * input: SETTLE_QUIET_MS after the input or the last busy frame since it,
+ * whichever is later, and never more than SETTLE_MAX_MS after the input (a
+ * video or an animation never settles). 0 when there is nothing to wait for.
+ * Exported for tests.
+ */
+export function settleDelay(
+  session: Pick<ScrcpySession, "lastInputAt" | "lastBusyFrameAt">,
+  now: number
+): number {
+  const input = session.lastInputAt
+  if (input === undefined) return 0
+  const busy = session.lastBusyFrameAt !== undefined && session.lastBusyFrameAt > input
+    ? session.lastBusyFrameAt
+    : input
+  const readyAt = Math.min(busy + SETTLE_QUIET_MS, input + SETTLE_MAX_MS)
+  return Math.max(0, readyAt - now)
+}
+
+/** Wait until the screen has settled after the last input (see settleDelay). Returns ms waited. */
+export async function waitForScreenToSettle(serial: string): Promise<number> {
+  const start = Date.now()
+  for (;;) {
+    const session = sessions.get(serial)
+    if (!session) break
+    const delay = settleDelay(session, Date.now())
+    if (delay <= 0) break
+    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 50)))
+  }
+  return Date.now() - start
+}
+
+/**
+ * Wait for the session's frames to change size (the device rotated), up to
+ * timeoutMs. Resolves with the new size once its first frame is decoded, or
+ * null if it does not change in time.
+ */
+export function waitForFrameSizeChange(
+  serial: string,
+  timeoutMs: number
+): Promise<FrameSize | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      remove()
+      resolve(null)
+    }, timeoutMs)
+    const remove = onFrameSizeChange((changed, size) => {
+      if (changed !== serial) return
+      clearTimeout(timer)
+      remove()
+      resolve(size)
+    })
+  })
 }
 
 let clipboardSequence = BigInt(0)
@@ -348,6 +454,15 @@ export interface ScrcpySession {
   /** The options this session was started with, so restarts can preserve them. */
   options: ScrcpySessionOptions
   viewerProcess: ChildProcess | null  // the native scrcpy viewer window, if open
+  /**
+   * When the last message that can change the screen was sent, or the first
+   * frame after a rotation arrived (ms epoch).
+   */
+  lastInputAt?: number
+  /** When the last decoded frame arrived (ms epoch). */
+  lastFrameAt?: number
+  /** When the last frame arrived close behind another one: the screen was being redrawn. */
+  lastBusyFrameAt?: number
 }
 
 const sessions: Map<string, ScrcpySession> = new Map()
@@ -589,10 +704,16 @@ function startVideoStream(
   // The size a restarted decoder's frames have, until its first frame tells
   // the listeners.
   let resizedTo: FrameSize | null = null
+  const busyGap = busyFrameGap(session.options.maxFps)
   const onFrame = (): void => {
+    const now = Date.now()
+    recordFrameTiming(session, now, busyGap)
     if (resizedTo) {
       const size = resizedTo
       resizedTo = null
+      // The first frame at the new size still shows the rotation animation:
+      // let screenshots wait for it to settle as after an input.
+      session.lastInputAt = now
       for (const listener of frameSizeListeners) {
         try {
           listener(session.serial, size)
