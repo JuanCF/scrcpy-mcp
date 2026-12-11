@@ -64,6 +64,7 @@ src/
 │   ├── launcher-jar.ts # Generated: the launcher jar, base64 (npm run build:launcher)
 │   ├── scrcpy.ts      # scrcpy session lifecycle, control protocol, video decode
 │   ├── mjpeg.ts       # HTTP MJPEG server and ffplay viewer launcher
+│   ├── shutdown.ts    # Stops streams, viewers and sessions when the client goes away
 │   └── constants.ts   # Shared constants (protocol types, env vars, keycodes)
 └── tools/
     ├── apps.ts        # App management (start, stop, install, uninstall, list, current)

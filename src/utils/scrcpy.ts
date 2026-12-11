@@ -2425,6 +2425,26 @@ export async function stopSession(serial: string): Promise<void> {
     return
   }
 
+  await closeSession(s, session)
+}
+
+/**
+ * Stops every session, for the server's shutdown. Takes the serials as they
+ * are stored: resolving them again would ask adb about devices that may be
+ * gone (a Wi-Fi device out of reach, an unplugged one).
+ */
+export async function stopAllSessions(): Promise<void> {
+  const results = await Promise.allSettled(
+    Array.from(sessions.entries()).map(([s, session]) => closeSession(s, session))
+  )
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("[scrcpy] Stopping a session at shutdown failed:", result.reason)
+    }
+  }
+}
+
+async function closeSession(s: string, session: ScrcpySession): Promise<void> {
   if (session.videoSocket) {
     session.videoSocket.destroy()
     session.videoSocket = null
