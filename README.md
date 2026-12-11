@@ -4,7 +4,7 @@ MCP server that gives AI agents full vision and control over Android devices via
 
 Connect any MCP-compatible AI assistant (Claude Code, OpenCode, Cursor, VS Code Copilot, etc.) to your Android device. The AI can see the screen, tap, swipe, type, launch apps, inspect UI elements, transfer files, and run shell commands.
 
-[![MCP Badge](https://lobehub.com/badge/mcp/juancf-scrcpy-mcp)](https://lobehub.com/mcp/juancf-scrcpy-mcp)
+[![MCP Badge](https://lobehub.com/badge/mcp/juancf-scrcpy-mcp)](https://lobehub.com/mcp/juancf-scrcpy-mcp) [![mcp.market](https://mcp.market/badge/juancf-scrcpy-mcp.svg)](https://mcp.market/server/juancf-scrcpy-mcp)
 
 ## Demo
 
