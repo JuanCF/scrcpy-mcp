@@ -214,7 +214,20 @@ export function sendControlMessage(serial: string, message: Buffer): void {
     throw new Error(`No active scrcpy session for device ${serial}`)
   }
   session.controlSocket.write(message)
-  if (changesScreen(message)) session.lastInputAt = Date.now()
+  if (changesScreen(message)) noteInput(session, Date.now())
+}
+
+/**
+ * Note an input that can change the screen. A flag, not a comparison of
+ * timestamps, says whether a frame has arrived since: a frame and an input in
+ * the same millisecond would otherwise be in no known order. Exported for tests.
+ */
+export function noteInput(
+  session: Pick<ScrcpySession, "lastInputAt" | "awaitingFrame">,
+  now: number
+): void {
+  session.lastInputAt = now
+  session.awaitingFrame = true
 }
 
 /**
@@ -258,29 +271,21 @@ export function busyFrameGap(maxFps?: number): number {
   return Math.max(BUSY_FRAME_GAP_MS, Math.ceil(1500 / maxFps))
 }
 
-/** Whether no frame has arrived since the last input. */
-function noFrameSinceInput(
-  session: Pick<ScrcpySession, "lastInputAt" | "lastFrameAt">
-): boolean {
-  const input = session.lastInputAt
-  if (input === undefined) return false
-  return session.lastFrameAt === undefined || session.lastFrameAt < input
-}
-
 /**
  * Note a decoded frame's arrival, to tell when the screen is being redrawn.
  * The first frame after an input counts as busy too: it is the first sign of
  * the input's effect, however late it arrives. Exported for tests.
  */
 export function recordFrameTiming(
-  session: Pick<ScrcpySession, "lastFrameAt" | "lastBusyFrameAt" | "lastInputAt">,
+  session: Pick<ScrcpySession, "lastFrameAt" | "lastBusyFrameAt" | "awaitingFrame">,
   now: number,
   busyGapMs = BUSY_FRAME_GAP_MS
 ): void {
   const closeBehind = session.lastFrameAt !== undefined && now - session.lastFrameAt <= busyGapMs
-  if (closeBehind || noFrameSinceInput(session)) {
+  if (closeBehind || session.awaitingFrame) {
     session.lastBusyFrameAt = now
   }
+  if (session.awaitingFrame) session.awaitingFrame = false
   session.lastFrameAt = now
 }
 
@@ -293,13 +298,13 @@ export function recordFrameTiming(
  * tests.
  */
 export function settleDelay(
-  session: Pick<ScrcpySession, "lastInputAt" | "lastBusyFrameAt" | "lastFrameAt" | "videoAvailable">,
+  session: Pick<ScrcpySession, "lastInputAt" | "lastBusyFrameAt" | "awaitingFrame" | "videoAvailable">,
   now: number
 ): number {
   const input = session.lastInputAt
   if (input === undefined) return 0
   const limit = input + SETTLE_MAX_MS
-  if (session.videoAvailable === true && noFrameSinceInput(session)) {
+  if (session.videoAvailable === true && session.awaitingFrame) {
     return Math.max(0, limit - now)
   }
   const busy = session.lastBusyFrameAt !== undefined && session.lastBusyFrameAt > input
@@ -484,6 +489,8 @@ export interface ScrcpySession {
   lastInputAt?: number
   /** When the last decoded frame arrived (ms epoch). */
   lastFrameAt?: number
+  /** An input was sent and no frame has arrived since. */
+  awaitingFrame?: boolean
   /** When the last frame arrived close behind another one: the screen was being redrawn. */
   lastBusyFrameAt?: number
 }
@@ -735,7 +742,8 @@ function startVideoStream(
       const size = resizedTo
       resizedTo = null
       // The first frame at the new size still shows the rotation animation:
-      // let screenshots wait for it to settle as after an input.
+      // let screenshots wait for it to settle as after an input. This frame
+      // has arrived, so no further one is awaited.
       session.lastInputAt = now
       for (const listener of frameSizeListeners) {
         try {

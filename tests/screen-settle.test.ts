@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   busyFrameGap,
   changesScreen,
+  noteInput,
   recordFrameTiming,
   serializeGetClipboard,
   serializeInjectKeycode,
@@ -11,6 +12,13 @@ import {
   waitForFrameSizeChange,
   waitForScreenToSettle,
 } from "../src/utils/scrcpy.js"
+
+interface FrameState {
+  lastInputAt?: number
+  lastFrameAt?: number
+  lastBusyFrameAt?: number
+  awaitingFrame?: boolean
+}
 
 describe("changesScreen", () => {
   it("counts input and rotation messages", () => {
@@ -41,14 +49,29 @@ describe("recordFrameTiming", () => {
   })
 
   it("marks the first frame after an input as busy, however late it arrives", () => {
-    const session: { lastFrameAt?: number; lastBusyFrameAt?: number; lastInputAt?: number } = {
-      lastFrameAt: 900, lastInputAt: 1000,
-    }
+    const session: FrameState = { lastFrameAt: 900 }
+    noteInput(session, 1000)
     recordFrameTiming(session, 1606)
     expect(session.lastBusyFrameAt).toBe(1606)
     // Later refinement frames are not.
     recordFrameTiming(session, 1706)
     expect(session.lastBusyFrameAt).toBe(1606)
+  })
+
+  it("tells a frame just before an input from one just after it in the same millisecond", () => {
+    // Before: the frame does not count as the input's first frame.
+    const before: FrameState = {}
+    recordFrameTiming(before, 1000)
+    noteInput(before, 1000)
+    expect(before.awaitingFrame).toBe(true)
+    // Still waiting for a frame, up to 2 s after the input.
+    expect(settleDelay({ ...before, videoAvailable: true }, 1600)).toBe(1400)
+    // After: it does.
+    const after: FrameState = {}
+    noteInput(after, 1000)
+    recordFrameTiming(after, 1000)
+    expect(after.awaitingFrame).toBe(false)
+    expect(settleDelay({ ...after, videoAvailable: true }, 1600)).toBe(0)
   })
 
   it("does not mark the encoder's slow refinement frames as busy", () => {
@@ -120,23 +143,22 @@ describe("settleDelay", () => {
 
   it("with video, waits for a frame since the input, up to 2 s", () => {
     // Over Wi-Fi the first frame after HOME took 606 ms to arrive.
-    const session = { lastInputAt: 1000, lastFrameAt: 990, videoAvailable: true }
+    const session = { lastInputAt: 1000, awaitingFrame: true, videoAvailable: true }
     expect(settleDelay(session, 1400)).toBe(1600)
     expect(settleDelay(session, 2999)).toBe(1)
     expect(settleDelay(session, 3000)).toBe(0)
   })
 
   it("with video, waits the quiet time after a late first frame", () => {
-    const session: {
-      lastInputAt: number; lastFrameAt?: number; lastBusyFrameAt?: number; videoAvailable: boolean
-    } = { lastInputAt: 1000, lastFrameAt: 990, videoAvailable: true }
+    const session: FrameState & { videoAvailable: boolean } = { lastFrameAt: 990, videoAvailable: true }
+    noteInput(session, 1000)
     recordFrameTiming(session, 1606)
     expect(settleDelay(session, 1606)).toBe(600)
     expect(settleDelay(session, 2206)).toBe(0)
   })
 
   it("without video, does not wait for frames that will never come", () => {
-    const session = { lastInputAt: 1000, videoAvailable: false }
+    const session = { lastInputAt: 1000, awaitingFrame: true, videoAvailable: false }
     expect(settleDelay(session, 1010)).toBe(590)
     expect(settleDelay(session, 1600)).toBe(0)
   })
