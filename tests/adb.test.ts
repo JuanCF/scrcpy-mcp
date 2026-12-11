@@ -113,6 +113,8 @@ describe("isNetworkSerial", () => {
     expect(isNetworkSerial("192.168.68.132:5555")).toBe(true)
     expect(isNetworkSerial("phone.local:5555")).toBe(true)
     expect(isNetworkSerial("[fe80::1]:5555")).toBe(true)
+    expect(isNetworkSerial("192.168.68.132")).toBe(true)
+    expect(isNetworkSerial("[fe80::1]")).toBe(true)
     expect(isNetworkSerial("adb-R83W50SCEDM-Ab12Cd._adb-tls-connect._tcp")).toBe(true)
   })
 

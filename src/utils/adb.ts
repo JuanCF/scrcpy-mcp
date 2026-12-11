@@ -221,10 +221,13 @@ export async function getDeviceProperty(
 
 /**
  * Whether adb reaches the device over the network rather than USB: an
- * `adb connect` address (host:port, [IPv6]:port) or a wireless-debugging mDNS
- * name. Emulator serials (emulator-5554) are not.
+ * `adb connect` address (host:port, [IPv6]:port), an IP address without its
+ * port (`adb -s` matches it to the connected host:port), or a
+ * wireless-debugging mDNS name. Emulator serials (emulator-5554) are not.
  */
 export function isNetworkSerial(serial: string): boolean {
   return /^(\[[0-9a-f:.]+\]|[^\s:[\]]+):\d+$/i.test(serial) ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(serial) ||
+    /^\[[0-9a-f:.]+\]$/i.test(serial) ||
     serial.includes("._adb-tls-connect._tcp");
 }

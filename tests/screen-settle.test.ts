@@ -172,6 +172,7 @@ describe("settleTiming", () => {
   it("waits longer for a device reached over the network", () => {
     expect(settleTiming("R83W50SCEDM")).toBe(USB_SETTLE)
     expect(settleTiming("192.168.68.132:5555")).toBe(NETWORK_SETTLE)
+    expect(settleTiming("192.168.68.132")).toBe(NETWORK_SETTLE)
     expect(settleDelay({ lastInputAt: 1000 }, 1010, NETWORK_SETTLE)).toBe(990)
   })
 })
