@@ -176,7 +176,7 @@ export function registerUiTools(server: McpServer): void {
   server.registerTool(
     "ui_dump",
     {
-      description: "Dump the UI hierarchy of the current screen. The default compact format has one line per element, indented by nesting: class name, \"text\", desc=, hint=, id=, bounds, and the flags that are true (clickable, scrollable, checked, focused, ...); layout-only containers are left out. format='xml' returns uiautomator's raw XML, about five times larger. Use ui_find_element to get tap coordinates.",
+      description: "Dump the UI hierarchy of the current screen, by default one line per element indented by nesting: class, \"text\", desc=, hint=, id=, bounds, and the flags that are true (clickable, scrollable, checked, focused, ...), leaving out layout-only containers. format='xml' returns uiautomator's raw XML, about five times larger. ui_find_element gives tap coordinates.",
       inputSchema: {
         format: z.enum(["compact", "xml"]).optional().default("compact").describe("compact (default): one line per element; xml: uiautomator's raw XML"),
         serial: z.string().optional().describe("Device serial number"),

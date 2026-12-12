@@ -271,7 +271,7 @@ export function registerAudioTools(server: McpServer): void {
   server.registerTool(
     "audio_record_start",
     {
-      description: "Start capturing device audio to a file on the host. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Recordings are automatically stopped after maxDuration seconds (default 300). Unlike screen_record_* this writes to the host filesystem directly.",
+      description: "Start recording device audio to a file on the host, stopped automatically after maxDuration seconds (default 300). Requires Android 11+. The default source, REMOTE_SUBMIX, MUTES the device's speakers while recording; audioSource='playback' with audioDup=true (Android 13+) keeps the device audible. Restarts the scrcpy session if it was started without audio.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
         localPath: z.string().optional().describe("Host path for the recording (default ./scrcpy-mcp-audio-<timestamp>.wav)"),
@@ -550,7 +550,7 @@ export function registerAudioTools(server: McpServer): void {
   server.registerTool(
     "start_audio_stream",
     {
-      description: "Stream device audio to the host's speakers via ffplay. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while streaming. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio.",
+      description: "Stream device audio to the host's speakers via ffplay. Requires Android 11+. The default source, REMOTE_SUBMIX, MUTES the device's speakers while streaming; audioSource='playback' with audioDup=true (Android 13+) keeps the device audible. Restarts the scrcpy session if it was started without audio.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
         audioSource: audioSourceSchema.describe("Audio source"),
@@ -746,7 +746,7 @@ export function registerAudioTools(server: McpServer): void {
   server.registerTool(
     "audio_capture",
     {
-      description: "Capture a bounded clip of device audio and return it as an audio content block. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Returns the audio to the caller as an audio content block — use audio_record_start to write a long capture to a file on the host instead.",
+      description: "Capture a short clip of device audio and return it as an audio content block (for a long capture to a file on the host, use audio_record_start). Requires Android 11+. The default source, REMOTE_SUBMIX, MUTES the device's speakers while capturing; audioSource='playback' with audioDup=true (Android 13+) keeps the device audible. Restarts the scrcpy session if it was started without audio.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
         durationSeconds: z.number().int().positive().max(30).optional().describe("Capture duration in seconds (default 5; halved to 2.5 when libopus is unavailable and WAV fallback is used)"),
