@@ -251,3 +251,8 @@ export async function isNetworkTransport(
     return false;
   }
 }
+
+/** Single-quote a string for the device shell. */
+export function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
