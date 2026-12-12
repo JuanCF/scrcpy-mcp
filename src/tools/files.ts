@@ -1,6 +1,6 @@
 import * as nodePath from "path"
 import * as fs from "fs"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { execAdb, execAdbShell, resolveSerial } from "../utils/adb.js"
 

@@ -1,5 +1,5 @@
 import { spawn, ChildProcess } from "child_process"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { execAdb, execAdbRaw, execAdbShell, resolveSerial, shellQuote } from "../utils/adb.js"
 import { ADB_PATH } from "../utils/constants.js"

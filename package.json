@@ -27,7 +27,8 @@
     "scrcpy-mcp": "dist/index.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "skills"
   ],
   "engines": {
     "node": ">=24.0.0"
@@ -48,6 +49,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/node": "^24",
     "eslint": "^10.0.2",
     "tsup": "^8.5.1",
@@ -57,7 +59,7 @@
     "vitest": "^4.0.18"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.27.1",
+    "@modelcontextprotocol/server": "^2.5.0",
     "zod": "^4.3.6"
   },
   "optionalDependencies": {

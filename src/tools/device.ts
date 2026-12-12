@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import {
   getDevices,
@@ -168,7 +168,7 @@ export function registerDeviceTools(server: McpServer) {
       const devices = await getDevices();
       const structured = { count: devices.length, devices };
       return {
-        content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
         structuredContent: structured,
       };
     }

@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { resolveSerial } from "../utils/adb.js"
 import { hasActiveSession, getSession, startSession } from "../utils/scrcpy.js"

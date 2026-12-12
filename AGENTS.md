@@ -78,6 +78,8 @@ src/
     ├── ui.ts          # UI hierarchy dump and element finder
     ├── video.ts       # MJPEG video stream start/stop
     └── vision.ts      # Screenshot and recording
+skills/
+└── android-automation/ # Agent Skill served over MCP (skills extension), shipped in the npm package
 ```
 
 ## Code Style Guidelines
@@ -86,10 +88,10 @@ src/
 
 - Use ESM imports with `.js` extension for local modules (required by Node16 moduleResolution)
 - Group imports: external packages first, then local modules
-- Import from specific SDK paths: `@modelcontextprotocol/sdk/server/mcp.js`
+- Import from the v2 SDK packages: `McpServer` from `@modelcontextprotocol/server`, `serveStdio` from `@modelcontextprotocol/server/stdio`
 
 ```typescript
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { execAdbShell, resolveSerial } from "../utils/adb.js";
 ```
@@ -225,6 +227,11 @@ server.registerTool(
   isError?: true               // set for error responses
 }
 ```
+
+### Skills (`skills/`)
+
+- `src/index.ts` loads every skill folder under `skills/` with `loadSkills()` and attaches it to the server, so clients get it through `skills/list` and `resources/read` (`skill://<name>/...`)
+- When you rename a tool or change how it behaves, update the skill too: `tests/skills.test.ts` fails if a skill names a tool the server does not register
 
 ### Server Launcher (`launcher/ScrcpyMcpLauncher.java`)
 

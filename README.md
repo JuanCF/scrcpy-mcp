@@ -300,6 +300,10 @@ All input tools use scrcpy (~5-10ms) when a session is active, otherwise fall ba
 | `clipboard_get` | Get clipboard content. Uses scrcpy to bypass Android 10+ restrictions. |
 | `clipboard_set` | Set clipboard content. Pass `paste: true` to also paste immediately. |
 
+## Skills
+
+The server also serves an [Agent Skill](https://modelcontextprotocol.io/extensions/skills/overview) through the MCP skills extension (`io.modelcontextprotocol/skills`): `android-automation` explains how to drive a device reliably with these tools (native coordinates, finding elements, typing non-ASCII text, scrolling, sessions). Clients that support the extension offer it to the agent; others can still read it as the resource `skill://android-automation/SKILL.md`. Its source is in [`skills/`](skills/).
+
 ## Performance
 
 | Operation | scrcpy (session active) | ADB fallback |

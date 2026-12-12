@@ -1,10 +1,27 @@
 import { expect } from "vitest"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { Client } from "@modelcontextprotocol/client"
+import type { CallToolResult } from "@modelcontextprotocol/client"
+import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/client/stdio"
 
 let client: Client | null = null
 let transport: StdioClientTransport | null = null
+
+// The SDK hands the server only a few variables (HOME, PATH, ...), which drops
+// the ones that pick the device and the scrcpy install: without these, a run
+// with two phones attached fails with "Multiple devices connected".
+const FORWARDED_ENV = [
+  "ANDROID_SERIAL", "ADB_PATH", "FFMPEG_PATH", "FFPLAY_PATH",
+  "SCRCPY_SERVER_PATH", "SCRCPY_SERVER_VERSION", "SCRCPY_MCP_LAUNCHER",
+]
+
+function serverEnvironment(): Record<string, string> {
+  const env = getDefaultEnvironment()
+  for (const name of FORWARDED_ENV) {
+    const value = process.env[name]
+    if (value !== undefined) env[name] = value
+  }
+  return env
+}
 
 export async function connectClient(): Promise<Client> {
   if (client) return client
@@ -12,6 +29,7 @@ export async function connectClient(): Promise<Client> {
   transport = new StdioClientTransport({
     command: "node",
     args: [process.cwd() + "/dist/index.js"],
+    env: serverEnvironment(),
   })
 
   const c = new Client(
