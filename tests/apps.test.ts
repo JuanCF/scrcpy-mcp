@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import {
   amStartCommand,
+  amStartError,
   isUninstallSuccess,
   isValidPackageName,
   launcherComponent,
@@ -88,11 +89,32 @@ describe("amStartCommand", () => {
   it("launches like the home screen: NEW_TASK | RESET_TASK_IF_NEEDED", () => {
     expect(amStartCommand("com.android.settings/.Settings", false)).toBe(
       "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
-        "-f 0x10200000 -n com.android.settings/.Settings"
+        "-f 0x10200000 -n 'com.android.settings/.Settings'"
     )
   })
 
   it("clears the task for a fresh start: NEW_TASK | CLEAR_TASK", () => {
     expect(amStartCommand("com.android.settings/.Settings", true)).toContain("-f 0x10008000 ")
+  })
+
+  it("quotes the component so the shell keeps an inner class's $", () => {
+    expect(amStartCommand("com.google.android.youtube/.app.honeycomb.Shell$HomeActivity", false))
+      .toMatch(/ -n 'com\.google\.android\.youtube\/\.app\.honeycomb\.Shell\$HomeActivity'$/)
+  })
+})
+
+describe("amStartError", () => {
+  // As am printed them on a Galaxy A04e (Android 14), exit code 0 both times.
+  it("finds the error am writes to stderr", () => {
+    const stderr = "Error type 3\n" +
+      "Error: Activity class {com.android.settings/com.android.settings.DoesNotExist} does not exist.\n"
+    expect(amStartError("Starting: Intent { ... }\n", stderr)).toBe(
+      "Error type 3 Error: Activity class {com.android.settings/com.android.settings.DoesNotExist} does not exist."
+    )
+  })
+
+  it("does not treat a warning as a failure", () => {
+    const stderr = "Warning: Activity not started, its current task has been brought to the front\n"
+    expect(amStartError("Starting: Intent { ... }\n", stderr)).toBeNull()
   })
 })

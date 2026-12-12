@@ -52,12 +52,31 @@ export function launcherComponent(output: string): string | null {
   throw new Error(`Unexpected resolve-activity output: ${output.trim()}`)
 }
 
-/** The `am start` command that launches `component` the way the home screen does. */
+/**
+ * The `am start` command that launches `component` the way the home screen
+ * does. The component is single-quoted: launcher activities can be inner
+ * classes (YouTube's is ".app.honeycomb.Shell$HomeActivity"), and unquoted the
+ * device shell would expand "$HomeActivity" to nothing. launcherComponent()
+ * only accepts names without quotes.
+ */
 export function amStartCommand(component: string, clearTask: boolean): string {
   const flags = FLAG_ACTIVITY_NEW_TASK |
     (clearTask ? FLAG_ACTIVITY_CLEAR_TASK : FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
   return "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
-    `-f 0x${flags.toString(16)} -n ${component}`
+    `-f 0x${flags.toString(16)} -n '${component}'`
+}
+
+/**
+ * The error lines of `am start` output, joined; null when there are none. am
+ * exits 0 even when the launch fails, and writes "Error: ..." lines to stderr,
+ * while lines starting "Warning:" (task brought to the front) are no failure.
+ */
+export function amStartError(stdout: string, stderr: string): string | null {
+  const errors = `${stdout}\n${stderr}`
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("Error"))
+  return errors.length > 0 ? errors.join(" ") : null
 }
 
 /**
@@ -99,9 +118,9 @@ async function startAppViaAdb(
   }
   if (!component) throw new Error(`No launchable activity found for ${packageName}`)
 
-  const output = await execAdbShell(serial, amStartCommand(component, clearTask))
-  const failure = output.split("\n").find((line) => line.startsWith("Error"))
-  if (failure) throw new Error(`am start failed for ${component}: ${failure.trim()}`)
+  const { stdout, stderr } = await execAdb(["-s", serial, "shell", amStartCommand(component, clearTask)])
+  const failure = amStartError(stdout, stderr)
+  if (failure) throw new Error(`am start failed for ${component}: ${failure}`)
 }
 
 export function registerAppTools(server: McpServer): void {
