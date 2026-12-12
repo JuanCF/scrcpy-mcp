@@ -219,6 +219,23 @@ async function openSettingsHome(): Promise<string> {
   return foregroundActivity()
 }
 
+/**
+ * The row titled `text`, where two reads running find it in the same place.
+ * Back from another app, the row is located afresh rather than at the bounds
+ * read before the first tap: a card that loads meanwhile pushes the list
+ * down. Two matching reads also mean the transition back has ended; app_current
+ * names Settings as soon as BACK starts, and a tap sent before then is lost.
+ */
+async function settledRowTitled(text: string): Promise<Row> {
+  let previous: Row | undefined
+  return waitFor(`"${text}" to be back and still`, ROW_SETTLE_MS, async () => {
+    const row = (await settingsTitles()).find((title) => title.text === text && onScreen(title))
+    const settled = row !== undefined && previous?.bounds === row.bounds
+    previous = row
+    return settled ? row : undefined
+  })
+}
+
 // Rows tried before giving up on finding one whose page stays in Settings.
 const MAX_ROWS_TRIED = 3
 
@@ -231,20 +248,10 @@ const MAX_ROWS_TRIED = 3
  */
 async function expectTapOpensRow(): Promise<void> {
   const homeActivity = await openSettingsHome()
-  // BACK from a skipped row returns to the same list, so one read serves every try.
   const rows = (await settledSettingsRows()).slice(0, MAX_ROWS_TRIED)
 
-  for (const [index, row] of rows.entries()) {
-    if (index > 0) {
-      // Back on the home page is not the same as ready for a tap: app_current
-      // names Settings again as soon as BACK starts, and a tap sent during
-      // the transition is lost.
-      await waitFor(`"${row.text}" to be back in place`, PAGE_SETTLE_MS, async () =>
-        (await settingsTitles()).some((t) => t.text === row.text && t.bounds === row.bounds)
-          ? true
-          : undefined
-      )
-    }
+  for (const [index, candidate] of rows.entries()) {
+    const row = index === 0 ? candidate : await settledRowTitled(candidate.text)
     const tapped = await callTool("tap", { x: row.tapX, y: row.tapY })
     expect(tapped.isError, `tap failed: ${JSON.stringify(tapped.content)}`).toBeFalsy()
 
