@@ -26,7 +26,7 @@ tap({ x: el.elements[0].tapX, y: el.elements[0].tapY })
 
 `screenshot` returns a **downscaled** image (for example 576×1024 for a 1440×2560 screen). Use it to see what is on screen, never as a source of tap coordinates: a pixel read off it lands in the wrong place.
 
-After an input, `screenshot` (with a session) waits for the screen to settle, up to 2 s over USB and 3 s over Wi-Fi, so you do not need to sleep between an action and the screenshot that checks it.
+After an input, `screenshot` (with a session) waits for the screen to settle: no need to sleep before it.
 
 After `rotate_device`, coordinates follow the new orientation: dump again rather than reusing old ones. Some screens, often the home screen, are locked to portrait; `rotate_device` then says the screen did not turn.
 
@@ -47,7 +47,7 @@ After `rotate_device`, coordinates follow the new orientation: dump again rather
 - **Skip elements with zero height.** Off-screen and scrolled-away elements report bounds like `[0,0][0,0]`.
 - **Text fields are not always `android.widget.EditText`** (search boxes are often `AutoCompleteTextView`). Find a field by its `resourceId`, or look for the `focused` flag in `ui_dump` after tapping it.
 - **The on-screen keyboard is not in the dump.** Dismiss it with `key_event({ keycode: "BACK" })` or submit with `key_event({ keycode: "ENTER" })`; do not look for its keys.
-- `ui_dump` lists one element per line: class, "text", desc=, id=, bounds, and the flags that are true (clickable, scrollable, checked, focused...). Ids and class names from it work as they are in `ui_find_element`. On web pages and complex apps it is still long; `ui_find_element` with a precise criterion is cheaper.
+- Ids and class names from `ui_dump` work as they are in `ui_find_element`. On web pages and complex apps the dump is long; `ui_find_element` with a precise criterion is cheaper.
 
 ## Typing text
 
@@ -63,7 +63,7 @@ Read the field back (`ui_find_element` on its `resourceId`, or a `screenshot`) t
 
 To send or submit, `key_event({ keycode: "ENTER" })` is more reliable than tapping a small send button.
 
-Key names `key_event` accepts include `HOME`, `BACK`, `ENTER`, `DELETE`, `FORWARD_DEL`, `MOVE_HOME`, `MOVE_END`, `ESCAPE`, `SPACE`, `TAB`, `MENU`, `APP_SWITCH`, `POWER`, `WAKEUP`, `SLEEP`, `VOLUME_UP`, `VOLUME_DOWN`, `DPAD_UP`/`DOWN`/`LEFT`/`RIGHT`/`CENTER`, `MEDIA_PLAY_PAUSE`, `MEDIA_NEXT`, `MEDIA_PREVIOUS`, `CAMERA`, `CALL`, `END_CALL`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`; Android's `KEYCODE_` prefix is optional, and any Android keycode number also works.
+Within a field, `MOVE_HOME`/`MOVE_END` jump to its start or end and `DELETE`/`FORWARD_DEL` erase; `key_event` also takes Android's `KEYCODE_` names and keycode numbers.
 
 ## Scrolling
 
@@ -80,8 +80,7 @@ A finger moving up (y1 > y2) reveals content below. Keep swipes inside the scrol
 - `app_start` brings an app to the front and **reuses its existing task**: you usually land wherever it was left (a few apps, Settings among them, return to their start screen anyway).
 - Prefix the package with `+` (`"+com.android.settings"`) for a clean start: the app is force-stopped and opens in a fresh task, on its start screen, with nothing left over from before.
 - A plain launch can land on a screen of another app that was opened from this one earlier. If `app_current` names another package after a launch, launch again with `+` or press `BACK`.
-- A tap inside one app can open another (a Settings row that opens the vendor's account app, a link that opens the browser). `app_current` after the tap tells you where you are.
-- `app_current` tells you which app and activity are in front; check it after a launch or a `BACK` that may have left the app.
+- A tap inside one app can open another (a Settings row that opens the vendor's account app, a link that opens the browser). `app_current` tells you which app is in front: check it after such a tap, a launch, or a `BACK` that may have left the app.
 - `HOME` then `app_start` is a dependable way back to a known state when navigation gets confusing.
 
 ## Verify, don't assume
