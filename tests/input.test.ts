@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { inputTextCommand, scrollWheelAmounts, scrollSwipeEnd } from "../src/tools/input.js"
+import { inputTextCommand, resolveKeycode, scrollWheelAmounts, scrollSwipeEnd } from "../src/tools/input.js"
 import { serializeInjectScrollEvent } from "../src/utils/scrcpy.js"
 
 // The scroll tool documents positive dy as "down" (reveal the content below)
@@ -60,5 +60,29 @@ describe("inputTextCommand", () => {
 
   it("sends spaces as %s, which input text reads as a space", () => {
     expect(inputTextCommand("hello big world")).toBe("input text 'hello%sbig%sworld'")
+  })
+})
+
+describe("resolveKeycode", () => {
+  it("knows the cursor and editing keys", () => {
+    expect(resolveKeycode("MOVE_END")).toBe(123)
+    expect(resolveKeycode("MOVE_HOME")).toBe(122)
+    expect(resolveKeycode("FORWARD_DEL")).toBe(112)
+    expect(resolveKeycode("ESCAPE")).toBe(111)
+  })
+
+  it("accepts Android's KEYCODE_ prefix and any case", () => {
+    expect(resolveKeycode("KEYCODE_MOVE_END")).toBe(123)
+    expect(resolveKeycode("keycode_enter")).toBe(66)
+    expect(resolveKeycode("back")).toBe(4)
+  })
+
+  it("passes numbers through, given as a number or a string", () => {
+    expect(resolveKeycode(123)).toBe(123)
+    expect(resolveKeycode("123")).toBe(123)
+  })
+
+  it("rejects an unknown name", () => {
+    expect(() => resolveKeycode("NOT_A_KEY")).toThrow("Unknown keycode: NOT_A_KEY")
   })
 })
