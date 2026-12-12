@@ -12,7 +12,6 @@ Call `start_session` before a task of more than a step or two. With a session, s
 - `input_text` types accented letters and apostrophes only with a session (see Typing text)
 - `clipboard_set` with `paste: true` (without a session the clipboard is set but nothing is pasted); `clipboard_get` is also more likely to succeed
 - `rotate_device`, `expand_notifications`, `expand_settings`, `collapse_panels`
-- `app_start` without a session goes through ADB, which can switch auto-rotate on as a side effect
 
 The device allows one screen encoder at a time. `start_video_stream` reuses the session (starting one if needed) and serves it as MJPEG; never start a second scrcpy client or viewer against the same device. Call `stop_session` when done.
 
@@ -78,8 +77,9 @@ A finger moving up (y1 > y2) reveals content below. Keep swipes inside the scrol
 
 ## Apps
 
-- `app_start` brings an app to the front and **reuses its existing task**: you land wherever it was left. Prefix the package with `+` (`"+com.android.settings"`) to force-stop it first for a clean start.
-- `+` stops only that package. A screen from another package left on top of the app's task (Settings' search page or a vendor account page, for example) survives it, and the relaunch lands there. After launching, check `app_current`; if it names another package, press `BACK` until it is the app's own.
+- `app_start` brings an app to the front and **reuses its existing task**: you usually land wherever it was left (a few apps, Settings among them, return to their start screen anyway).
+- Prefix the package with `+` (`"+com.android.settings"`) for a clean start: the app is force-stopped and opens in a fresh task, on its start screen, with nothing left over from before.
+- A plain launch can land on a screen of another app that was opened from this one earlier. If `app_current` names another package after a launch, launch again with `+` or press `BACK`.
 - A tap inside one app can open another (a Settings row that opens the vendor's account app, a link that opens the browser). `app_current` after the tap tells you where you are.
 - `app_current` tells you which app and activity are in front; check it after a launch or a `BACK` that may have left the app.
 - `HOME` then `app_start` is a dependable way back to a known state when navigation gets confusing.
