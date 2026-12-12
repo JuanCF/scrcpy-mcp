@@ -39,28 +39,43 @@ describe("limitOutput", () => {
 })
 
 describe("withExitStatus", () => {
-  it("runs the command in a subshell on its own lines, then prints its status", () => {
+  it("runs the command in a child shell, then prints its framed status", () => {
     expect(withExitStatus("logcat -d | grep FATAL # newest")).toBe(
-      "(\nlogcat -d | grep FATAL # newest\n)\nprintf '\\n__scrcpy_mcp_exit_status=%s' \"$?\""
+      "sh -c 'logcat -d | grep FATAL # newest'\nprintf '\\n__scrcpy_mcp_exit_status=%s;__scrcpy_mcp_exit_status_end' \"$?\""
+    )
+  })
+
+  it("quotes single quotes in the command", () => {
+    expect(withExitStatus("printf '%s' 'a b'")).toContain(
+      String.raw`sh -c 'printf '\''%s'\'' '\''a b'\'''`
     )
   })
 })
 
 describe("splitExitStatus", () => {
-  it("separates the output from the status line", () => {
-    expect(splitExitStatus("line 1\nline 2\n\n__scrcpy_mcp_exit_status=1")).toEqual({ output: "line 1\nline 2", exitCode: 1 })
+  it("separates the output from the status record", () => {
+    expect(splitExitStatus("line 1\nline 2\n\n__scrcpy_mcp_exit_status=1;__scrcpy_mcp_exit_status_end")).toEqual({ output: "line 1\nline 2", exitCode: 1 })
   })
 
   it("reads a status after empty output", () => {
-    expect(splitExitStatus("\n__scrcpy_mcp_exit_status=0")).toEqual({ output: "", exitCode: 0 })
+    expect(splitExitStatus("\n__scrcpy_mcp_exit_status=0;__scrcpy_mcp_exit_status_end")).toEqual({ output: "", exitCode: 0 })
   })
 
-  it("takes the last marker, so output that mentions it is kept", () => {
-    const stdout = "echo \n__scrcpy_mcp_exit_status=7 printed\n\n__scrcpy_mcp_exit_status=0"
-    expect(splitExitStatus(stdout).exitCode).toBe(0)
+  it("takes the last complete record, so output that mentions the marker is kept", () => {
+    const stdout = "echo \n__scrcpy_mcp_exit_status=7 printed\n\n__scrcpy_mcp_exit_status=0;__scrcpy_mcp_exit_status_end"
+    expect(splitExitStatus(stdout)).toEqual({ output: "echo \n__scrcpy_mcp_exit_status=7 printed", exitCode: 0 })
   })
 
-  it("returns a null status when the line is missing", () => {
+  it("preserves asynchronous output after the status record", () => {
+    const stdout = "before\n__scrcpy_mcp_exit_status=0;__scrcpy_mcp_exit_status_end\nafter\n"
+    expect(splitExitStatus(stdout)).toEqual({ output: "before\nafter", exitCode: 0 })
+  })
+
+  it("keeps an unterminated marker as output", () => {
+    expect(splitExitStatus("before\n__scrcpy_mcp_exit_status=2")).toEqual({ output: "before\n__scrcpy_mcp_exit_status=2", exitCode: null })
+  })
+
+  it("returns a null status when the record is missing", () => {
     expect(splitExitStatus("no marker here\n")).toEqual({ output: "no marker here", exitCode: null })
   })
 })

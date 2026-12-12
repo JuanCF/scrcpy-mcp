@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
-import { execAdb, resolveSerial } from "../utils/adb.js"
+import { execAdb, resolveSerial, shellQuote } from "../utils/adb.js"
 
 // About 2,000 tokens: a screenful of logcat, well short of the 9,000-token
 // `logcat -d` an agent pulled into its context in one call.
@@ -25,24 +25,30 @@ export function limitOutput(
 }
 
 const EXIT_MARKER = "__scrcpy_mcp_exit_status="
+const EXIT_TERMINATOR = ";__scrcpy_mcp_exit_status_end"
+const EXIT_RECORD = /\n__scrcpy_mcp_exit_status=([0-9]+);__scrcpy_mcp_exit_status_end/g
 
 /**
- * The command as sent to the device: run in a subshell (so an `exit` in it
- * ends only the subshell), then followed by a line carrying its exit status.
- * The remote shell itself then exits 0, so a command that fails, such as a
- * grep that matches nothing, still returns what it printed, while a failure
- * of adb itself (device gone, offline) is still an error.
+ * The command as sent to the device: a child shell runs the safely quoted
+ * command, then the outer shell prints its exit status. Even a command syntax
+ * error is contained by the child shell, so the status record still arrives.
+ * The remote shell itself exits 0; only a failure of adb itself is a tool error.
  */
 export function withExitStatus(command: string): string {
-  return `(\n${command}\n)\nprintf '\\n${EXIT_MARKER}%s' "$?"`
+  return `sh -c ${shellQuote(command)}\nprintf '\\n${EXIT_MARKER}%s${EXIT_TERMINATOR}' "$?"`
 }
 
-/** Split the device's output into the command's output and its exit status (null if missing). */
+/** Remove only the framed status record, preserving command output on both sides of it. */
 export function splitExitStatus(stdout: string): { output: string; exitCode: number | null } {
-  const at = stdout.lastIndexOf(`\n${EXIT_MARKER}`)
-  if (at < 0) return { output: stdout.trim(), exitCode: null }
-  const exitCode = Number.parseInt(stdout.slice(at + 1 + EXIT_MARKER.length), 10)
-  return { output: stdout.slice(0, at).trim(), exitCode: Number.isNaN(exitCode) ? null : exitCode }
+  EXIT_RECORD.lastIndex = 0
+  let record: RegExpExecArray | null = null
+  for (let match = EXIT_RECORD.exec(stdout); match; match = EXIT_RECORD.exec(stdout)) {
+    record = match
+  }
+  if (!record) return { output: stdout.trim(), exitCode: null }
+
+  const output = stdout.slice(0, record.index) + stdout.slice(record.index + record[0].length)
+  return { output: output.trim(), exitCode: Number.parseInt(record[1], 10) }
 }
 
 export function registerShellTools(server: McpServer): void {
