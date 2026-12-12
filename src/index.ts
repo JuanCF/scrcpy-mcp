@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 
 import { createRequire } from "module"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import { fileURLToPath } from "url"
+import { McpServer } from "@modelcontextprotocol/server"
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills"
+import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node"
+import { serveStdio } from "@modelcontextprotocol/server/stdio"
 import { registerSessionTools } from "./tools/session.js"
 import { registerDeviceTools } from "./tools/device.js"
 import { registerVisionTools } from "./tools/vision.js"
@@ -18,7 +21,18 @@ import { installShutdownHandlers } from "./utils/shutdown.js"
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string }
 
-function createServer() {
+const SKILLS_DIR = fileURLToPath(new URL("../skills", import.meta.url))
+
+async function loadBundledSkills(): Promise<SkillCatalog | null> {
+  try {
+    return await loadSkills(SKILLS_DIR)
+  } catch (err) {
+    console.error("[scrcpy-mcp] Skills not served, loading them failed:", err)
+    return null
+  }
+}
+
+function createServer(skills: SkillCatalog | null) {
   const server = new McpServer({
     name: "scrcpy-mcp",
     version,
@@ -35,19 +49,19 @@ function createServer() {
   registerFileTools(server)
   registerVideoTools(server)
   registerAudioTools(server)
+  skills?.attach(server)
 
   return server
 }
 
-async function main() {
-  const server = createServer()
-  const transport = new StdioServerTransport()
-  await server.connect(transport)
+try {
+  const skills = await loadBundledSkills()
+  serveStdio(() => createServer(skills), {
+    onerror: (err) => console.error("[scrcpy-mcp] Transport error:", err),
+  })
   installShutdownHandlers()
   console.error("[scrcpy-mcp] Server running on stdio")
-}
-
-main().catch((err) => {
+} catch (err) {
   console.error("[scrcpy-mcp] Fatal error:", err)
   process.exit(1)
-})
+}

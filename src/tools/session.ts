@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { resolveSerial } from "../utils/adb.js"
 import { startSession, stopSession, detectScrcpyVersionInfo } from "../utils/scrcpy.js"
@@ -144,7 +144,7 @@ export function registerSessionTools(server: McpServer): void {
     async () => {
       const { version, source } = detectScrcpyVersionInfo()
       return {
-        content: [{ type: "text", text: `${version} (source: ${source})` }],
+        content: [{ type: "text" as const, text: `${version} (source: ${source})` }],
         structuredContent: { version, source },
       }
     }
