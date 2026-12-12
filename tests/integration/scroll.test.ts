@@ -21,7 +21,19 @@ const MIN_SHIFT_PX = 30
 
 interface Row {
   text: string
+  bounds: string
   tapY: number
+}
+
+/**
+ * Whether a row is on screen. uiautomator reports a row scrolled out of view
+ * with empty bounds, "[0,0][0,0]", so its tapY of 0 would count as a position:
+ * on a Nokia 8 Sirocco the first row below the fold moved from 0 to 2348 and
+ * outweighed the -84 every visible row moved, reading as a scroll the wrong way.
+ */
+function onScreen(row: Row): boolean {
+  const m = row.bounds.match(/\[\d+,(\d+)\]\[\d+,(\d+)\]/)
+  return m !== null && Number(m[2]) > Number(m[1])
 }
 
 interface SessionInfo {
@@ -52,7 +64,7 @@ async function titleRows(): Promise<Row[]> {
   const found = parseResult(
     await callTool("ui_find_element", { resourceId: "android:id/title" })
   ) as { elements: Row[] }
-  return found.elements.filter((row) => row.text.length > 0)
+  return found.elements.filter((row) => row.text.length > 0 && onScreen(row))
 }
 
 /**
