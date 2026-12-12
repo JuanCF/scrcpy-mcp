@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { scrollWheelAmounts, scrollSwipeEnd } from "../src/tools/input.js"
+import { inputTextCommand, scrollWheelAmounts, scrollSwipeEnd } from "../src/tools/input.js"
 import { serializeInjectScrollEvent } from "../src/utils/scrcpy.js"
 
 // The scroll tool documents positive dy as "down" (reveal the content below)
@@ -44,5 +44,21 @@ describe("scrollSwipeEnd", () => {
 
   it("stops at the screen's top and left edges", () => {
     expect(scrollSwipeEnd(50, 40, 1, 1, 100)).toEqual({ x: 0, y: 0 })
+  })
+})
+
+describe("inputTextCommand", () => {
+  it("single-quotes the text so the shell leaves punctuation alone", () => {
+    expect(inputTextCommand("a(b)c!d?e&f*g;h|i<j>k[l]m{n}o$p`q\"r\\s")).toBe(
+      "input text 'a(b)c!d?e&f*g;h|i<j>k[l]m{n}o$p`q\"r\\s'"
+    )
+  })
+
+  it("closes and reopens the quotes around an apostrophe", () => {
+    expect(inputTextCommand("it's")).toBe("input text 'it'\\''s'")
+  })
+
+  it("sends spaces as %s, which input text reads as a space", () => {
+    expect(inputTextCommand("hello big world")).toBe("input text 'hello%sbig%sworld'")
   })
 })
