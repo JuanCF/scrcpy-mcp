@@ -86,6 +86,6 @@ A finger moving up (y1 > y2) reveals content below. Keep swipes inside the scrol
 
 ## Verify, don't assume
 
-A tool reporting success means the command was sent, not that the screen changed as intended. After a meaningful step, confirm it: `ui_find_element` shows whether an element appeared or its text changed, `ui_dump` shows attributes such as a switch's `checked`, and a `screenshot` shows the rest.
+A tool reporting success means the command was sent, not that the screen changed as intended. After a meaningful step, confirm it, choosing the cheapest check that answers the question: `ui_find_element` (about 50 tokens) shows whether an element appeared or its text changed, `app_current` which app is in front, `ui_dump` attributes such as a switch's `checked`. Take a `screenshot` (about 630 tokens at the default size) for what only an image shows, such as layout, images and colours; `screenshot({ maxSize: 640 })` (about 250) is enough to see whether a screen changed. Every image stays in the conversation, so each one also makes later steps cost more.
 
 For notes on system screens (launcher, quick settings, Settings, Chrome, recents), read [references/system-ui.md](references/system-ui.md).

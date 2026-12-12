@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { screenrecordPattern } from "../src/tools/vision.js"
+import { screenrecordPattern, DEFAULT_SCREENSHOT_MAX_SIZE, fitWithinFilter } from "../src/tools/vision.js"
 
 // screen_record_stop finds screenrecord on the device with `pgrep -f` and
 // this pattern, then stops it with SIGINT. toybox matches it as an extended regex against the
@@ -30,5 +30,17 @@ describe("screenrecordPattern", () => {
   it("treats regex characters in the path literally", () => {
     expect(matches("/sdcard/a.mp4", "screenrecord /sdcard/aXmp4")).toBe(false)
     expect(matches("/sdcard/clip (1).mp4", "screenrecord /sdcard/clip (1).mp4")).toBe(true)
+  })
+})
+
+describe("fitWithinFilter", () => {
+  it("bounds the long side, keeps the aspect ratio with an even short side, and never enlarges", () => {
+    expect(fitWithinFilter(640)).toBe(
+      "scale='if(gte(iw,ih),min(iw,640),-2)':'if(gte(iw,ih),-2,min(ih,640))'"
+    )
+  })
+
+  it("scales ADB screenshots to a session's default frame size", () => {
+    expect(DEFAULT_SCREENSHOT_MAX_SIZE).toBe(1024)
   })
 })
