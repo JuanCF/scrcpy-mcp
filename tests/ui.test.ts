@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { parseUiNodes } from "../src/tools/ui.js"
+import { compactUiDump, matchesClassName, parseUiNodes } from "../src/tools/ui.js"
 
 const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">
@@ -152,5 +152,74 @@ describe("ui_find_element filtering logic", () => {
       .filter((el) => el.text.toLowerCase().includes("login"))
       .filter((el) => el.className === "android.widget.EditText")
     expect(noMatch).toHaveLength(0)
+  })
+})
+
+describe("compactUiDump", () => {
+  it("writes one line per element, leaving out layout-only containers", () => {
+    expect(compactUiDump(SAMPLE_XML).split("\n")).toEqual([
+      "rotation=0",
+      'Button "Login" desc="Login button" id=com.example.app:id/btn_login [360,1140][720,1260] clickable pkg=com.example.app',
+      'EditText "Username" id=com.example.app:id/input_user [60,800][1020,900] clickable long-clickable focused pkg=com.example.app',
+      'ImageView desc="Company logo" [440,200][640,400] pkg=com.example.app',
+    ])
+  })
+
+  it("indents children under the element that contains them", () => {
+    const xml = `<hierarchy rotation="1">
+      <node class="android.widget.FrameLayout" package="com.android.settings" bounds="[0,0][1600,720]">
+        <node class="androidx.recyclerview.widget.RecyclerView" resource-id="com.android.settings:id/recycler_view" package="com.android.settings" scrollable="true" bounds="[0,100][1600,720]">
+          <node class="android.widget.LinearLayout" package="com.android.settings" clickable="true" bounds="[0,100][1600,230]">
+            <node class="android.widget.TextView" text="Connections" resource-id="android:id/title" package="com.android.settings" bounds="[121,126][303,170]" />
+          </node>
+        </node>
+      </node>
+    </hierarchy>`
+    expect(compactUiDump(xml).split("\n")).toEqual([
+      "rotation=1",
+      "RecyclerView id=com.android.settings:id/recycler_view [0,100][1600,720] scrollable pkg=com.android.settings",
+      "  LinearLayout [0,100][1600,230] clickable",
+      '    TextView "Connections" id=android:id/title [121,126][303,170]',
+    ])
+  })
+
+  it("decodes entities, quotes text as JSON, and shows checked, disabled and hint", () => {
+    const xml = `<hierarchy rotation="0">
+      <node class="android.widget.EditText" text='say "hi" it&apos;s' hint="Search" package="p.q" focused="true" bounds="[0,0][10,10]" />
+      <node class="android.widget.Switch" text="" package="p.q" checkable="true" checked="true" enabled="false" bounds="[0,10][10,20]" />
+    </hierarchy>`
+    expect(compactUiDump(xml).split("\n")).toEqual([
+      "rotation=0",
+      'EditText "say \\"hi\\" it\'s" hint="Search" [0,0][10,10] focused pkg=p.q',
+      "Switch [0,10][10,20] checkable checked disabled pkg=p.q",
+    ])
+  })
+
+  it("names the package again only where it changes", () => {
+    const xml = `<hierarchy rotation="0">
+      <node class="android.widget.FrameLayout" resource-id="a:id/root" package="com.app" bounds="[0,0][9,9]">
+        <node class="android.widget.Button" text="OK" package="com.app" bounds="[0,0][9,9]" />
+        <node class="android.widget.TextView" text="Shade" package="com.android.systemui" bounds="[0,0][9,9]" />
+      </node>
+    </hierarchy>`
+    expect(compactUiDump(xml).split("\n")).toEqual([
+      "rotation=0",
+      "FrameLayout id=a:id/root [0,0][9,9] pkg=com.app",
+      '  Button "OK" [0,0][9,9]',
+      '  TextView "Shade" [0,0][9,9] pkg=com.android.systemui',
+    ])
+  })
+
+  it("is much smaller than the XML it comes from", () => {
+    expect(compactUiDump(SAMPLE_XML).length).toBeLessThan(SAMPLE_XML.length / 3)
+  })
+})
+
+describe("matchesClassName", () => {
+  it("accepts the fully qualified name or the simple name the compact dump shows", () => {
+    expect(matchesClassName("android.widget.Button", "android.widget.Button")).toBe(true)
+    expect(matchesClassName("android.widget.Button", "Button")).toBe(true)
+    expect(matchesClassName("android.widget.ImageButton", "Button")).toBe(false)
+    expect(matchesClassName("android.widget.Button", "widget.Button")).toBe(false)
   })
 })

@@ -39,15 +39,15 @@ After `rotate_device`, coordinates follow the new orientation: dump again rather
 | `text` | substring, case-insensitive |
 | `contentDesc` | substring, case-insensitive |
 | `resourceId` | exact, case-sensitive (full id, e.g. `com.android.settings:id/title`) |
-| `className` | exact, case-sensitive (full name, e.g. `android.widget.Switch`) |
+| `className` | exact, case-sensitive: full (`android.widget.Switch`) or simple (`Switch`) name |
 
 - **Prefer `resourceId` and `className`.** `text` and `contentDesc` are translated: the same button reads differently on a device in another language. When you must match a label, `ui_dump` first to see the real string on this device.
 - **Cards and list rows often have no `text`.** In search results, feeds and thumbnails the clickable wrapper carries its label in `contentDesc`, while the visible text sits in a child. If `text` finds nothing you can see on screen, retry with `contentDesc`.
 - **Search with short lowercase ASCII substrings** (`"bater"` rather than `"Batería"`); accented characters can be encoded differently in the dump.
 - **Skip elements with zero height.** Off-screen and scrolled-away elements report bounds like `[0,0][0,0]`.
-- **Text fields are not always `android.widget.EditText`** (search boxes are often `AutoCompleteTextView`). Find a field by its `resourceId`, or look for `focused="true"` in `ui_dump` after tapping it.
+- **Text fields are not always `android.widget.EditText`** (search boxes are often `AutoCompleteTextView`). Find a field by its `resourceId`, or look for the `focused` flag in `ui_dump` after tapping it.
 - **The on-screen keyboard is not in the dump.** Dismiss it with `key_event({ keycode: "BACK" })` or submit with `key_event({ keycode: "ENTER" })`; do not look for its keys.
-- Full dumps of web pages and complex apps are large. `ui_find_element` with a precise criterion is much cheaper than reading all of `ui_dump`.
+- `ui_dump` lists one element per line: class, "text", desc=, id=, bounds, and the flags that are true (clickable, scrollable, checked, focused...). Ids and class names from it work as they are in `ui_find_element`. On web pages and complex apps it is still long; `ui_find_element` with a precise criterion is cheaper.
 
 ## Typing text
 
