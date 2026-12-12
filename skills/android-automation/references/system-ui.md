@@ -16,7 +16,7 @@ Notes on screens most tasks pass through. Layouts and resource ids vary by manuf
 ## Quick settings and notifications
 
 - `expand_settings` opens quick settings, `expand_notifications` the notification shade, `collapse_panels` closes both. All three need a session.
-- How tiles appear depends on the vendor. On stock Android, toggle tiles are usually `android.widget.Switch` with `checkable` and `checked`. On Samsung One UI the clickable tile is a plain `ViewGroup` whose `contentDesc` carries the state (`Bluetooth,Off,Button`), with the label in a separate, non-clickable `TextView` (`com.android.systemui:id/tile_label`). Either way the state is in `checked` or in `contentDesc`, not in a label you can rely on across languages; find the tile by `contentDesc` and tap the clickable element.
+- How tiles appear depends on the vendor. On stock Android, toggle tiles are usually `android.widget.Switch` with `checkable` and `checked`. On Samsung One UI the clickable tile is a plain `ViewGroup` whose `contentDesc` carries the state (`Bluetooth,Off,Button`), with the label in a separate, non-clickable `TextView` (`com.android.systemui:id/tile_label`). Either way the state is in `checked` (read it in `ui_dump`; `ui_find_element` does not return it) or in `contentDesc`, not in a label you can rely on across languages; find the tile by `contentDesc` and tap the clickable element.
 - The brightness slider is a SeekBar, commonly `com.android.systemui:id/slider`.
 - Tiles span several pages; swipe horizontally on the tile area to change page.
 - These panels belong to `com.android.systemui`, not to the app underneath.
@@ -24,7 +24,7 @@ Notes on screens most tasks pass through. Layouts and resource ids vary by manuf
 ## Settings
 
 - Package `com.android.settings`. Each sub-screen stacks on the back stack; `BACK` returns one level. Use `+com.android.settings` to start from the top level.
-- Switch rows: the `android.widget.Switch` and its parent row are both `checkable`; tap the row and verify `checked` flipped.
+- Switch rows: the `android.widget.Switch` and its parent row are both `checkable`; tap the row and verify in `ui_dump` that the switch's `checked` flipped.
 - Lists are long: page with `swipe`, then `ui_find_element` again, rather than guessing positions.
 
 ## Chrome

@@ -27,7 +27,7 @@ tap({ x: el.elements[0].tapX, y: el.elements[0].tapY })
 
 `screenshot` returns a **downscaled** image (for example 576×1024 for a 1440×2560 screen). Use it to see what is on screen, never as a source of tap coordinates: a pixel read off it lands in the wrong place.
 
-After an input, `screenshot` (with a session) waits up to 2 s for the screen to settle, so you do not need to sleep between an action and the screenshot that checks it.
+After an input, `screenshot` (with a session) waits for the screen to settle, up to 2 s over USB and 3 s over Wi-Fi, so you do not need to sleep between an action and the screenshot that checks it.
 
 After `rotate_device`, coordinates follow the new orientation: dump again rather than reusing old ones. Some screens, often the home screen, are locked to portrait; `rotate_device` then says the screen did not turn.
 
@@ -86,6 +86,6 @@ A finger moving up (y1 > y2) reveals content below. Keep swipes inside the scrol
 
 ## Verify, don't assume
 
-A tool reporting success means the command was sent, not that the screen changed as intended. After a meaningful step, confirm with `ui_find_element` (an element appeared, a switch's `checked` flipped) or a `screenshot`.
+A tool reporting success means the command was sent, not that the screen changed as intended. After a meaningful step, confirm it: `ui_find_element` shows whether an element appeared or its text changed, `ui_dump` shows attributes such as a switch's `checked`, and a `screenshot` shows the rest.
 
 For notes on system screens (launcher, quick settings, Settings, Chrome, recents), read [references/system-ui.md](references/system-ui.md).
