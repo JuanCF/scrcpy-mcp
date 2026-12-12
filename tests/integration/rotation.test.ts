@@ -75,7 +75,9 @@ async function waitFor<T>(
 async function shell(command: string): Promise<string> {
   const result = await callTool("shell_exec", { command })
   expect(result.isError, `shell_exec failed: ${command}`).toBeFalsy()
-  return (result.structuredContent as { output: string }).output.trim()
+  const { output, exitCode } = result.structuredContent as { output: string; exitCode: number | null }
+  expect(exitCode, `${command} exited with ${exitCode}: ${output}`).toBe(0)
+  return output.trim()
 }
 
 /** The display's rotation in quarter turns, as uiautomator reports it. */

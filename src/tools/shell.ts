@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
-import { execAdbShell, resolveSerial } from "../utils/adb.js"
+import { execAdb, resolveSerial } from "../utils/adb.js"
 
 // About 2,000 tokens: a screenful of logcat, well short of the 9,000-token
 // `logcat -d` an agent pulled into its context in one call.
@@ -24,6 +24,27 @@ export function limitOutput(
   return { text: `${note}\n${tail}`, truncated: true }
 }
 
+const EXIT_MARKER = "__scrcpy_mcp_exit_status="
+
+/**
+ * The command as sent to the device: run in a subshell (so an `exit` in it
+ * ends only the subshell), then followed by a line carrying its exit status.
+ * The remote shell itself then exits 0, so a command that fails, such as a
+ * grep that matches nothing, still returns what it printed, while a failure
+ * of adb itself (device gone, offline) is still an error.
+ */
+export function withExitStatus(command: string): string {
+  return `(\n${command}\n)\nprintf '\\n${EXIT_MARKER}%s' "$?"`
+}
+
+/** Split the device's output into the command's output and its exit status (null if missing). */
+export function splitExitStatus(stdout: string): { output: string; exitCode: number | null } {
+  const at = stdout.lastIndexOf(`\n${EXIT_MARKER}`)
+  if (at < 0) return { output: stdout.trim(), exitCode: null }
+  const exitCode = Number.parseInt(stdout.slice(at + 1 + EXIT_MARKER.length), 10)
+  return { output: stdout.slice(0, at).trim(), exitCode: Number.isNaN(exitCode) ? null : exitCode }
+}
+
 export function registerShellTools(server: McpServer): void {
   server.registerTool(
     "shell_exec",
@@ -32,7 +53,8 @@ export function registerShellTools(server: McpServer): void {
         "Execute an arbitrary ADB shell command on the device and return the output. " +
         "Use this for any device operation not covered by other tools. " +
         "Long output is cut to its last maxOutputChars characters; filter it on the device " +
-        "(grep, tail -n) rather than reading it all.",
+        "(grep, tail -n) rather than reading it all. A command that exits non-zero still returns " +
+        "its output, after an [exit status N] line.",
       inputSchema: {
         command: z.string().describe("Shell command to execute on the device"),
         maxOutputChars: z.number().int().nonnegative().optional().default(DEFAULT_MAX_OUTPUT_CHARS).describe("Keep at most this many characters of output, from the end (default 8000, about 2000 tokens; 0 for no limit)"),
@@ -40,6 +62,7 @@ export function registerShellTools(server: McpServer): void {
       },
       outputSchema: {
         output: z.string().describe("Combined stdout/stderr text from the command"),
+        exitCode: z.number().int().nullable().describe("The command's exit status (null if it could not be read)"),
         truncated: z.boolean().describe("Whether the output was cut to maxOutputChars"),
       },
       annotations: {
@@ -53,17 +76,25 @@ export function registerShellTools(server: McpServer): void {
     async ({ command, maxOutputChars, serial }) => {
       try {
         const s = await resolveSerial(serial)
-        const { text, truncated } = limitOutput(await execAdbShell(s, command), maxOutputChars)
+        const { stdout, stderr } = await execAdb(["-s", s, "shell", withExitStatus(command)])
+        const { output, exitCode } = splitExitStatus(stdout)
+        const combined = [output, stderr.trim()].filter(Boolean).join("\n")
+        const { text, truncated } = limitOutput(combined, maxOutputChars)
+        const shown = exitCode ? `[exit status ${exitCode}]\n${text}` : text
         return {
-          content: [{ type: "text", text }],
-          structuredContent: { output: text, truncated },
+          content: [{ type: "text", text: shown }],
+          structuredContent: { output: text, exitCode, truncated },
         }
       } catch (error) {
-        const err = error as Error
+        // Only adb itself fails here (device gone, offline, timeout): the
+        // command's own failures come back as an exit status. adb's message
+        // says more than the wrapped command line execAdb would repeat.
+        const err = error as Error & { cause?: { stderr?: string } }
+        const reason = err.cause?.stderr?.trim() || err.message
         return {
           content: [{
             type: "text",
-            text: JSON.stringify({ error: true, message: err.message }),
+            text: JSON.stringify({ error: true, message: `Could not run "${command}" on the device: ${reason}` }),
           }],
           isError: true as const,
         }

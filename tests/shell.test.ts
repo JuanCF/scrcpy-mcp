@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { DEFAULT_MAX_OUTPUT_CHARS, limitOutput } from "../src/tools/shell.js"
+import { DEFAULT_MAX_OUTPUT_CHARS, limitOutput, splitExitStatus, withExitStatus } from "../src/tools/shell.js"
 
 const lines = (n: number): string =>
   Array.from({ length: n }, (_, i) => `12-12 13:50:${String(i % 60).padStart(2, "0")} line ${i}`).join("\n")
@@ -35,5 +35,32 @@ describe("limitOutput", () => {
 
   it("defaults to about 2000 tokens", () => {
     expect(DEFAULT_MAX_OUTPUT_CHARS).toBe(8000)
+  })
+})
+
+describe("withExitStatus", () => {
+  it("runs the command in a subshell on its own lines, then prints its status", () => {
+    expect(withExitStatus("logcat -d | grep FATAL # newest")).toBe(
+      "(\nlogcat -d | grep FATAL # newest\n)\nprintf '\\n__scrcpy_mcp_exit_status=%s' \"$?\""
+    )
+  })
+})
+
+describe("splitExitStatus", () => {
+  it("separates the output from the status line", () => {
+    expect(splitExitStatus("line 1\nline 2\n\n__scrcpy_mcp_exit_status=1")).toEqual({ output: "line 1\nline 2", exitCode: 1 })
+  })
+
+  it("reads a status after empty output", () => {
+    expect(splitExitStatus("\n__scrcpy_mcp_exit_status=0")).toEqual({ output: "", exitCode: 0 })
+  })
+
+  it("takes the last marker, so output that mentions it is kept", () => {
+    const stdout = "echo \n__scrcpy_mcp_exit_status=7 printed\n\n__scrcpy_mcp_exit_status=0"
+    expect(splitExitStatus(stdout).exitCode).toBe(0)
+  })
+
+  it("returns a null status when the line is missing", () => {
+    expect(splitExitStatus("no marker here\n")).toEqual({ output: "no marker here", exitCode: null })
   })
 })
