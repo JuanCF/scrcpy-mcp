@@ -75,6 +75,41 @@ describe("parseUiNodes", () => {
   })
 })
 
+describe("parseUiNodes attribute values", () => {
+  const node = (attrs: string) =>
+    `<hierarchy rotation="0"><node index="0" ${attrs} bounds="[98,111][574,166]" /></hierarchy>`
+
+  // Captured from a Galaxy A04e: uiautomator switches to single quotes when a
+  // value holds a double quote, and escapes &, <, > and ' as entities.
+  it("reads a single-quoted value and decodes its entities", () => {
+    const [el] = parseUiNodes(node(
+      "text='a(b)c!d?e&amp;f*g;h|i&lt;j&gt;k[l]m{n}o$p`q\"r&apos;sTu\\v' " +
+      'resource-id="com.android.settings.intelligence:id/search_src_text" ' +
+      'class="android.widget.AutoCompleteTextView"'
+    ))
+    expect(el.text).toBe("a(b)c!d?e&f*g;h|i<j>k[l]m{n}o$p`q\"r'sTu\\v")
+    expect(el.resourceId).toBe("com.android.settings.intelligence:id/search_src_text")
+    expect(el.className).toBe("android.widget.AutoCompleteTextView")
+  })
+
+  it("decodes numeric character references, emoji included", () => {
+    const [el] = parseUiNodes(node('text="hola &#128075; ok" content-desc="caf&#xE9;"'))
+    expect(el.text).toBe("hola 👋 ok")
+    expect(el.contentDesc).toBe("café")
+  })
+
+  it("does not take an attribute name from inside another attribute's value", () => {
+    const [el] = parseUiNodes(node(`content-desc='say text="hi"' text="real"`))
+    expect(el.contentDesc).toBe('say text="hi"')
+    expect(el.text).toBe("real")
+  })
+
+  it("leaves unknown entity references as they are", () => {
+    const [el] = parseUiNodes(node('text="a &nbsp; b"'))
+    expect(el.text).toBe("a &nbsp; b")
+  })
+})
+
 describe("ui_find_element filtering logic", () => {
   const nodes = parseUiNodes(SAMPLE_XML)
 
