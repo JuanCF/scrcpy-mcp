@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeAll } from "vitest"
+import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
 import { resolveSerial, execAdbShell, execAdb } from "../../src/utils/adb.js"
 import { callTool, stopSessionOrFail } from "./mcp-client.js"
 
@@ -7,8 +9,14 @@ describe("audio tools", () => {
   let serial: string | null = null
   let sdk = 0
   let skipped = false
+  // Without a localPath, audio_record_start writes to the current folder,
+  // which is the repo root during a run, and nothing would delete the files.
+  let recordingsDir = ""
+
+  const recordingPath = (name: string): string => path.join(recordingsDir, `${name}.wav`)
 
   beforeAll(async () => {
+    recordingsDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-audio-test-"))
     try {
       serial = await resolveSerial()
       const sdkText = await execAdbShell(serial, "getprop ro.build.version.sdk")
@@ -21,6 +29,10 @@ describe("audio tools", () => {
     }
   })
 
+  afterAll(() => {
+    fs.rmSync(recordingsDir, { recursive: true, force: true })
+  })
+
   it("starts and stops an audio recording", async () => {
     if (skipped || !serial) return
 
@@ -30,7 +42,10 @@ describe("audio tools", () => {
     // session — later tests would inherit both.
     let recordingStarted = false
     try {
-      const startResult = await callTool("audio_record_start", { serial })
+      const startResult = await callTool("audio_record_start", {
+        serial,
+        localPath: recordingPath("start-stop"),
+      })
       expect(startResult.isError).toBeFalsy()
       const startData = startResult.structuredContent as {
         status: string
@@ -61,6 +76,8 @@ describe("audio tools", () => {
       expect(stopData.status).toBe("stopped")
       expect(stopData.stoppedReason).toBe("user")
       expect(stopData.sizeBytes).toBeGreaterThan(0)
+      expect(stopData.localPath).toBe(recordingPath("start-stop"))
+      expect(fs.statSync(stopData.localPath).size).toBe(stopData.sizeBytes)
       recordingStarted = false
     } finally {
       if (recordingStarted) {
@@ -106,7 +123,10 @@ describe("audio tools", () => {
 
     let recordingStarted = false
     try {
-      const recStart = await callTool("audio_record_start", { serial })
+      const recStart = await callTool("audio_record_start", {
+        serial,
+        localPath: recordingPath("during-clip"),
+      })
       expect(recStart.isError).toBeFalsy()
       recordingStarted = true
 
@@ -141,7 +161,11 @@ describe("audio tools", () => {
 
     let recordingStarted = false
     try {
-      const recStart = await callTool("audio_record_start", { serial, maxDuration: 2 })
+      const recStart = await callTool("audio_record_start", {
+        serial,
+        maxDuration: 2,
+        localPath: recordingPath("max-duration"),
+      })
       expect(recStart.isError).toBeFalsy()
       recordingStarted = true
 
@@ -173,7 +197,10 @@ describe("audio tools", () => {
     await stopSessionOrFail()
 
     try {
-      const recStart = await callTool("audio_record_start", { serial })
+      const recStart = await callTool("audio_record_start", {
+        serial,
+        localPath: recordingPath("device-lost"),
+      })
       expect(recStart.isError).toBeFalsy()
       const startData = recStart.structuredContent as { localPath: string }
 
