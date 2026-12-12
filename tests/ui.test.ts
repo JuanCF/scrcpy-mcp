@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { compactUiDump, matchesClassName, parseUiNodes } from "../src/tools/ui.js"
+import { compactUiDump, findResult, matchesClassName, parseUiNodes } from "../src/tools/ui.js"
 
 const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">
@@ -221,5 +221,25 @@ describe("matchesClassName", () => {
     expect(matchesClassName("android.widget.Button", "Button")).toBe(true)
     expect(matchesClassName("android.widget.ImageButton", "Button")).toBe(false)
     expect(matchesClassName("android.widget.Button", "widget.Button")).toBe(false)
+  })
+})
+
+describe("findResult", () => {
+  const nodes = parseUiNodes(SAMPLE_XML)
+
+  it("leaves out empty resourceId and contentDesc but keeps text, even empty", () => {
+    const { elements } = findResult(nodes, 30)
+    expect(elements[0]).toEqual({
+      text: "", className: "android.widget.FrameLayout", bounds: "[0,0][1080,2400]",
+      tapX: 540, tapY: 1200, clickable: false,
+    })
+    expect(elements[1]).toMatchObject({ resourceId: "com.example.app:id/btn_login", contentDesc: "Login button" })
+    expect(elements[3]).not.toHaveProperty("resourceId")
+  })
+
+  it("counts every match but lists at most maxResults", () => {
+    expect(findResult(nodes, 2)).toMatchObject({ count: 4, truncated: true })
+    expect(findResult(nodes, 2).elements).toHaveLength(2)
+    expect(findResult(nodes, 30)).not.toHaveProperty("truncated")
   })
 })

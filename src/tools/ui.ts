@@ -75,6 +75,31 @@ export function parseUiNodes(xml: string): UiElement[] {
   return elements
 }
 
+export const DEFAULT_MAX_FIND_RESULTS = 30
+
+/**
+ * ui_find_element's answer: every match counted, at most maxResults listed,
+ * and empty resourceId and contentDesc left out of each (text stays, even
+ * when empty), since every field costs tokens on every match.
+ */
+export function findResult(matches: UiElement[], maxResults: number) {
+  const elements = matches.slice(0, maxResults).map(({ resourceId, contentDesc, ...rest }) => ({
+    text: rest.text,
+    ...(resourceId ? { resourceId } : {}),
+    className: rest.className,
+    ...(contentDesc ? { contentDesc } : {}),
+    bounds: rest.bounds,
+    tapX: rest.tapX,
+    tapY: rest.tapY,
+    clickable: rest.clickable,
+  }))
+  return {
+    count: matches.length,
+    elements,
+    ...(matches.length > elements.length ? { truncated: true } : {}),
+  }
+}
+
 /**
  * Whether `className` names `actual`, fully qualified or by its simple name,
  * as the compact dump shows it.
@@ -198,22 +223,24 @@ export function registerUiTools(server: McpServer): void {
   server.registerTool(
     "ui_find_element",
     {
-      description: "Find UI elements on screen by text, resource ID, class name, or content description. Returns matching elements with their tap coordinates. At least one search criterion must be provided.",
+      description: "Find UI elements on screen by text, resource ID, class name, or content description. Returns matching elements with their tap coordinates (empty resourceId and contentDesc are left out). At least one search criterion must be provided.",
       inputSchema: {
         text: z.string().optional().describe("Text content to search for (partial match, case-insensitive)"),
         resourceId: z.string().optional().describe("Resource ID to match exactly (e.g., 'com.app:id/button')"),
         className: z.string().optional().describe("Class name to match exactly, fully qualified ('android.widget.Button') or simple ('Button', as ui_dump shows it)"),
         contentDesc: z.string().optional().describe("Content description to search for (partial match, case-insensitive)"),
+        maxResults: z.number().int().positive().optional().default(DEFAULT_MAX_FIND_RESULTS).describe("List at most this many matches (default 30); count still reports them all"),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: {
         count: z.number().int().describe("Number of matching elements"),
+        truncated: z.boolean().optional().describe("Present when more elements matched than maxResults lists"),
         elements: z.array(
           z.object({
             text: z.string().describe("Visible text of the element"),
-            resourceId: z.string().describe("Resource ID of the element"),
+            resourceId: z.string().optional().describe("Resource ID of the element, when it has one"),
             className: z.string().describe("Widget class name"),
-            contentDesc: z.string().describe("Content description (accessibility label)"),
+            contentDesc: z.string().optional().describe("Content description (accessibility label), when it has one"),
             bounds: z.string().describe("Raw bounds string [x1,y1][x2,y2]"),
             tapX: z.number().int().describe("X coordinate of the element center"),
             tapY: z.number().int().describe("Y coordinate of the element center"),
@@ -227,7 +254,7 @@ export function registerUiTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async ({ text, resourceId, className, contentDesc, serial }) => {
+    async ({ text, resourceId, className, contentDesc, maxResults, serial }) => {
       try {
         if (!text && !resourceId && !className && !contentDesc) {
           return {
@@ -258,7 +285,7 @@ export function registerUiTools(server: McpServer): void {
           results = results.filter((el) => el.contentDesc.toLowerCase().includes(lower))
         }
 
-        const structured = { count: results.length, elements: results }
+        const structured = findResult(results, maxResults)
         return {
           content: [{ type: "text", text: JSON.stringify(structured) }],
           structuredContent: structured,
