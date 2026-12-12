@@ -181,16 +181,24 @@ async function scrollSettingsHome(): Promise<void> {
   await shell(`input swipe ${x} ${Math.round(side * 0.8)} ${x} ${Math.round(side * 0.3)} 500`)
 }
 
+/** Whether a row is on screen: uiautomator gives a row out of view empty bounds. */
+function onScreen(row: Row): boolean {
+  const m = row.bounds.match(/\[\d+,(\d+)\]\[\d+,(\d+)\]/)
+  return m !== null && Number(m[2]) > Number(m[1])
+}
+
 /**
- * The first row of the Settings list, once two reads running find it in the
- * same place. The cards load after the list and push it down when they arrive,
- * so a row read too early would be tapped where it no longer is. On a short
- * landscape display a card can also fill the screen, hence the scroll.
+ * The rows on screen in the Settings list, once two reads running find the
+ * first of them in the same place. The cards load after the list and push it
+ * down when they arrive, so a row read too early would be tapped where it no
+ * longer is. On a short landscape display a card can also fill the screen,
+ * hence the scroll.
  */
-async function firstSettingsRow(): Promise<Row> {
+async function settledSettingsRows(): Promise<Row[]> {
   let previous: Row | undefined
-  return waitFor("a Settings row that has stopped moving", ROW_SETTLE_MS, async () => {
-    const [row] = await settingsRows()
+  return waitFor("the Settings rows to stop moving", ROW_SETTLE_MS, async () => {
+    const rows = (await settingsRows()).filter(onScreen)
+    const [row] = rows
     if (!row) {
       previous = undefined
       await scrollSettingsHome()
@@ -198,7 +206,7 @@ async function firstSettingsRow(): Promise<Row> {
     }
     const settled = previous?.text === row.text && previous.bounds === row.bounds
     previous = row
-    return settled ? row : undefined
+    return settled ? rows : undefined
   })
 }
 
@@ -212,28 +220,65 @@ async function openSettingsHome(): Promise<string> {
 }
 
 /**
- * Tap the first Settings row at the coordinates ui_find_element gives for it
- * and assert that the page it leads to is the one that opened.
+ * The row titled `text`, where two reads running find it in the same place.
+ * Back from another app, the row is located afresh rather than at the bounds
+ * read before the first tap: a card that loads meanwhile pushes the list
+ * down. Two matching reads also mean the transition back has ended; app_current
+ * names Settings as soon as BACK starts, and a tap sent before then is lost.
  */
-async function expectTapOpensFirstRow(): Promise<void> {
+async function settledRowTitled(text: string): Promise<Row> {
+  let previous: Row | undefined
+  return waitFor(`"${text}" to be back and still`, ROW_SETTLE_MS, async () => {
+    const row = (await settingsTitles()).find((title) => title.text === text && onScreen(title))
+    const settled = row !== undefined && previous?.bounds === row.bounds
+    previous = row
+    return settled ? row : undefined
+  })
+}
+
+// Rows tried before giving up on finding one whose page stays in Settings.
+const MAX_ROWS_TRIED = 3
+
+/**
+ * Tap a Settings row at the coordinates ui_find_element gives for it and
+ * assert that the page it leads to is the one that opened. A row that opens
+ * another app is skipped: One UI's first row, "Samsung account", opens the
+ * vendor's account app, whose page does not repeat the row's title. The tap
+ * still landed, but the title check cannot tell, so the next row is used.
+ */
+async function expectTapOpensRow(): Promise<void> {
   const homeActivity = await openSettingsHome()
-  const row = await firstSettingsRow()
+  const rows = (await settledSettingsRows()).slice(0, MAX_ROWS_TRIED)
 
-  const tapped = await callTool("tap", { x: row.tapX, y: row.tapY })
-  expect(tapped.isError, `tap failed: ${JSON.stringify(tapped.content)}`).toBeFalsy()
+  for (const [index, candidate] of rows.entries()) {
+    const row = index === 0 ? candidate : await settledRowTitled(candidate.text)
+    const tapped = await callTool("tap", { x: row.tapX, y: row.tapY })
+    expect(tapped.isError, `tap failed: ${JSON.stringify(tapped.content)}`).toBeFalsy()
 
-  const target = `"${row.text}" at (${row.tapX}, ${row.tapY})`
-  const opened = await waitFor(
-    `the tap on ${target} to leave the Settings home page`,
-    PAGE_SETTLE_MS,
-    async () => {
-      const activity = await foregroundActivity()
-      return activity !== homeActivity ? activity : undefined
+    const target = `"${row.text}" at (${row.tapX}, ${row.tapY})`
+    const opened = await waitFor(
+      `the tap on ${target} to leave the Settings home page`,
+      PAGE_SETTLE_MS,
+      async () => {
+        const activity = await foregroundActivity()
+        return activity !== homeActivity ? activity : undefined
+      }
+    )
+
+    if (!opened.startsWith(`${SETTINGS_PACKAGE}/`)) {
+      await callTool("key_event", { keycode: "BACK" })
+      await waitFor(`Settings to come back from ${opened}`, PAGE_SETTLE_MS, async () =>
+        (await foregroundActivity()) === homeActivity ? true : undefined
+      )
+      continue
     }
-  )
-  const title = parseResult(await callTool("ui_find_element", { text: row.text })) as FoundElements
-  expect(title.count, `tap on ${target} opened ${opened}, which does not show that title`)
-    .toBeGreaterThan(0)
+
+    const title = parseResult(await callTool("ui_find_element", { text: row.text })) as FoundElements
+    expect(title.count, `tap on ${target} opened ${opened}, which does not show that title`)
+      .toBeGreaterThan(0)
+    return
+  }
+  throw new Error(`none of the first ${rows.length} Settings rows opens a page in Settings`)
 }
 
 describe("Touch mapping across rotation", () => {
@@ -301,8 +346,8 @@ describe("Touch mapping across rotation", () => {
 
   it("lands a tap on its target when the session started in landscape", async ({ skip }) => {
     skip(!videoAvailable, "no video stream on this device")
-    await expectTapOpensFirstRow()
-  }, 30000)
+    await expectTapOpensRow()
+  }, 45000)
 
   it("follows a rotation made while the session is running", async ({ skip }) => {
     skip(!videoAvailable, "no video stream on this device")
@@ -317,8 +362,8 @@ describe("Touch mapping across rotation", () => {
         ? true
         : undefined
     })
-    await expectTapOpensFirstRow()
-  }, 45000)
+    await expectTapOpensRow()
+  }, 60000)
 
   it("lands a tap on its target after rotating back to landscape", async ({ skip }) => {
     skip(!videoAvailable, "no video stream on this device")
@@ -331,8 +376,8 @@ describe("Touch mapping across rotation", () => {
         ? true
         : undefined
     })
-    await expectTapOpensFirstRow()
-  }, 45000)
+    await expectTapOpensRow()
+  }, 60000)
 
   // The decoder used to keep the size of the first frame for the whole
   // session, so after a rotation every frame was the new picture squashed

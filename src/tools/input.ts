@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
-import { execAdbShell, resolveSerial, getDeviceProperty } from "../utils/adb.js"
+import { execAdbShell, resolveSerial, getDeviceProperty, shellQuote } from "../utils/adb.js"
 import {
   getSession,
   hasActiveSession,
@@ -43,28 +43,14 @@ const KEYCODE_MAP: Record<string, number> = {
 
 const POINTER_ID_GENERIC_FINGER = BigInt(-2)
 
-function escapeTextForShell(text: string): string {
-  return text
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/'/g, "\\'")
-    .replace(/ /g, "%s")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)")
-    .replace(/\[/g, "\\[")
-    .replace(/\]/g, "\\]")
-    .replace(/\{/g, "\\{")
-    .replace(/\}/g, "\\}")
-    .replace(/\|/g, "\\|")
-    .replace(/;/g, "\\;")
-    .replace(/</g, "\\<")
-    .replace(/>/g, "\\>")
-    .replace(/&/g, "\\&")
-    .replace(/\*/g, "\\*")
-    .replace(/\?/g, "\\?")
-    .replace(/\$/g, "\\$")
-    .replace(/`/g, "\\`")
-    .replace(/!/g, "\\!")
+/**
+ * The `input text` command that types `text`. Single quotes keep the device
+ * shell from touching anything inside them; the double quotes used before
+ * kept a backslash in front of every escaped character but $ ` " and \, so
+ * "it's" typed as "it\'s". `input text` itself reads "%s" as a space.
+ */
+export function inputTextCommand(text: string): string {
+  return `input text ${shellQuote(text.replace(/ /g, "%s"))}`
 }
 
 function resolveKeycode(keycode: string | number): number {
@@ -462,8 +448,7 @@ export function registerInputTools(server: McpServer): void {
           }
         }
 
-        const escaped = escapeTextForShell(text)
-        await execAdbShell(s, `input text "${escaped}"`)
+        await execAdbShell(s, inputTextCommand(text))
         return actionOk(`Typed: "${text}"`, "adb")
       } catch (error) {
         const err = error as Error

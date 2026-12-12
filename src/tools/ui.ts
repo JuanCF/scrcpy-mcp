@@ -13,17 +13,43 @@ interface UiElement {
   clickable: boolean
 }
 
+const XML_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'",
+}
+
+/** Replace XML character and entity references with the characters they stand for. */
+function decodeXmlEntities(value: string): string {
+  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (ref, body: string) => {
+    if (body[0] !== "#") return XML_ENTITIES[body] ?? ref
+    const code = body[1] === "x" || body[1] === "X"
+      ? parseInt(body.slice(2), 16)
+      : parseInt(body.slice(1), 10)
+    return code <= 0x10ffff ? String.fromCodePoint(code) : ref
+  })
+}
+
+/**
+ * A node's attributes, decoded. uiautomator wraps a value in single quotes
+ * when it contains a double quote, so both delimiters occur; scanning the
+ * attributes in order also keeps a name that appears inside another
+ * attribute's value from matching.
+ */
+function parseAttributes(attrs: string): Map<string, string> {
+  const result = new Map<string, string>()
+  for (const m of attrs.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    result.set(m[1], decodeXmlEntities(m[2] ?? m[3]))
+  }
+  return result
+}
+
 export function parseUiNodes(xml: string): UiElement[] {
   const elements: UiElement[] = []
   const nodeRegex = /<node\s([^>]+?)(?:\/>|>)/gs
   let match: RegExpExecArray | null
 
   while ((match = nodeRegex.exec(xml)) !== null) {
-    const attrs = match[1]
-    const attr = (name: string): string => {
-      const m = attrs.match(new RegExp(`${name}="([^"]*)"`) )
-      return m ? m[1] : ""
-    }
+    const attributes = parseAttributes(match[1])
+    const attr = (name: string): string => attributes.get(name) ?? ""
 
     const bounds = attr("bounds")
     const boundsMatch = bounds.match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/)

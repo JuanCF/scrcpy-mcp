@@ -1,7 +1,7 @@
 import { spawn, ChildProcess } from "child_process"
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
-import { execAdb, execAdbRaw, execAdbShell, resolveSerial } from "../utils/adb.js"
+import { execAdb, execAdbRaw, execAdbShell, resolveSerial, shellQuote } from "../utils/adb.js"
 import { ADB_PATH } from "../utils/constants.js"
 import { getSession, getLatestFrame, waitForScreenToSettle } from "../utils/scrcpy.js"
 import { describeExit, earlyExit, outputTail, type ProcessExit } from "../utils/process.js"
@@ -56,11 +56,6 @@ export function describeFinishedRecording(serial: string, finished: FinishedReco
   }
   return `Recording on device ${serial} had already ended on its own with an error ` +
     `(${describeExit(finished.exit)})` + (finished.output ? `: ${finished.output}` : "") + "."
-}
-
-/** Single-quote a string for the device shell. */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`
 }
 
 /**

@@ -29,13 +29,107 @@ function toolError(message: string) {
   }
 }
 
+// Intent flags for `am start -f`. A launch from the home screen sends NEW_TASK
+// with RESET_TASK_IF_NEEDED, which brings an app that is already running back
+// as it was. CLEAR_TASK also drops everything in the app's task first, screens
+// of other apps included (One UI's Settings keeps its Samsung account page
+// there even after a force-stop).
+const FLAG_ACTIVITY_NEW_TASK = 0x10000000
+const FLAG_ACTIVITY_RESET_TASK_IF_NEEDED = 0x00200000
+const FLAG_ACTIVITY_CLEAR_TASK = 0x00008000
+
+/**
+ * The launcher activity in `cmd package resolve-activity --brief` output, as
+ * "package/activity"; null when the package has none ("No activity found").
+ * Throws on output it does not recognize, as from a device without that
+ * command (before Android 7).
+ */
+export function launcherComponent(output: string): string | null {
+  const lines = output.trim().split("\n").map((line) => line.trim())
+  if (lines.includes("No activity found")) return null
+  const component = lines.at(-1) ?? ""
+  if (/^[\w.]+\/[\w.$]+$/.test(component)) return component
+  throw new Error(`Unexpected resolve-activity output: ${output.trim()}`)
+}
+
+/**
+ * The `am start` command that launches `component` the way the home screen
+ * does. The component is single-quoted: launcher activities can be inner
+ * classes (YouTube's is ".app.honeycomb.Shell$HomeActivity"), and unquoted the
+ * device shell would expand "$HomeActivity" to nothing. launcherComponent()
+ * only accepts names without quotes.
+ */
+export function amStartCommand(component: string, clearTask: boolean): string {
+  const flags = FLAG_ACTIVITY_NEW_TASK |
+    (clearTask ? FLAG_ACTIVITY_CLEAR_TASK : FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+  return "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
+    `-f 0x${flags.toString(16)} -n '${component}'`
+}
+
+/**
+ * The error lines of `am start` output, joined; null when there are none. am
+ * exits 0 even when the launch fails, and writes "Error: ..." lines to stderr,
+ * while lines starting "Warning:" (task brought to the front) are no failure.
+ */
+export function amStartError(stdout: string, stderr: string): string | null {
+  const errors = `${stdout}\n${stderr}`
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("Error"))
+  return errors.length > 0 ? errors.join(" ") : null
+}
+
+/**
+ * Launch through monkey, for devices without `cmd package resolve-activity`.
+ * Monkey turns auto-rotate on and leaves it on, so the setting is put back.
+ */
+async function startAppViaMonkey(serial: string, packageName: string): Promise<void> {
+  const autoRotate =
+    (await execAdbShell(serial, "settings get system accelerometer_rotation")).trim()
+  try {
+    await execAdbShell(serial, `monkey -p ${packageName} -c android.intent.category.LAUNCHER 1`)
+  } finally {
+    if (autoRotate === "0" || autoRotate === "1") {
+      await execAdbShell(serial, `settings put system accelerometer_rotation ${autoRotate}`)
+    }
+  }
+}
+
+/**
+ * Launch through `am start`. Monkey, used before, turned auto-rotate on as a
+ * side effect, and neither it nor scrcpy's START_APP can clear the app's task.
+ */
+async function startAppViaAdb(
+  serial: string,
+  packageName: string,
+  clearTask: boolean
+): Promise<void> {
+  let component: string | null
+  try {
+    component = launcherComponent(await execAdbShell(
+      serial,
+      "cmd package resolve-activity --brief -a android.intent.action.MAIN " +
+        `-c android.intent.category.LAUNCHER ${packageName}`
+    ))
+  } catch (error) {
+    console.error(`[app_start] resolve-activity unavailable, using monkey: ${(error as Error).message}`)
+    await startAppViaMonkey(serial, packageName)
+    return
+  }
+  if (!component) throw new Error(`No launchable activity found for ${packageName}`)
+
+  const { stdout, stderr } = await execAdb(["-s", serial, "shell", amStartCommand(component, clearTask)])
+  const failure = amStartError(stdout, stderr)
+  if (failure) throw new Error(`am start failed for ${component}: ${failure}`)
+}
+
 export function registerAppTools(server: McpServer): void {
   server.registerTool(
     "app_start",
     {
-      description: "Launch an app on the device. Uses scrcpy START_APP when a session is active for faster launch, falls back to ADB `am start`. Supports force-stop prefix (+) to stop the app before launching.",
+      description: "Launch an app on the device. Uses scrcpy START_APP when a session is active for faster launch, falls back to ADB `am start`. An app already running comes back as it was left; prefix the package with + to force-stop it and start it in a fresh task instead.",
       inputSchema: {
-        packageName: z.string().describe("Package name to launch (e.g., 'com.example.app'). Prefix with '+' to force-stop the app first (e.g., '+com.example.app')"),
+        packageName: z.string().describe("Package name to launch (e.g., 'com.example.app'). Prefix with '+' to force-stop the app and clear its task first, so it opens on its start screen (e.g., '+com.example.app')"),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: {
@@ -67,35 +161,6 @@ export function registerAppTools(server: McpServer): void {
           return toolError(`Invalid package name: ${actualPackageName}`)
         }
 
-        // Use scrcpy fast path if session is active
-        if (hasActiveSession(s)) {
-          // If force-stop requested, do it first via ADB (scrcpy doesn't have force-stop)
-          if (forceStop) {
-            try {
-              await execAdbShell(s, `am force-stop ${actualPackageName}`)
-              console.error(`[app_start] Force-stopped ${actualPackageName}`)
-            } catch {
-              // Ignore force-stop errors (app may not be running)
-            }
-          }
-
-          try {
-            await startAppViaScrcpy(s, actualPackageName)
-            return dataOk({
-              success: true,
-              message: forceStop
-                ? `App force-stopped and started: ${actualPackageName}`
-                : `App started: ${actualPackageName}`,
-              source: "scrcpy",
-            })
-          } catch (error) {
-            const err = error as Error
-            console.error(`[app_start] scrcpy failed, falling back to ADB: ${err.message}`)
-          }
-        }
-
-        // ADB fallback
-        // If force-stop is requested, run that first
         if (forceStop) {
           try {
             await execAdbShell(s, `am force-stop ${actualPackageName}`)
@@ -105,8 +170,23 @@ export function registerAppTools(server: McpServer): void {
           }
         }
 
-        // Launch the app via ADB using monkey to resolve the correct launcher activity
-        await execAdbShell(s, `monkey -p ${actualPackageName} -c android.intent.category.LAUNCHER 1`)
+        // scrcpy's START_APP cannot clear the task, so a + launch always goes
+        // through ADB.
+        if (hasActiveSession(s) && !forceStop) {
+          try {
+            await startAppViaScrcpy(s, actualPackageName)
+            return dataOk({
+              success: true,
+              message: `App started: ${actualPackageName}`,
+              source: "scrcpy",
+            })
+          } catch (error) {
+            const err = error as Error
+            console.error(`[app_start] scrcpy failed, falling back to ADB: ${err.message}`)
+          }
+        }
+
+        await startAppViaAdb(s, actualPackageName, forceStop)
 
         return dataOk({
           success: true,
