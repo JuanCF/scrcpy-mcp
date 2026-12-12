@@ -270,7 +270,7 @@ All input tools use scrcpy (~5-10ms) when a session is active, otherwise fall ba
 
 | Tool | Description |
 |------|-------------|
-| `app_start` | Launch an app by package name. Prefix with `+` to force-stop before launch. |
+| `app_start` | Launch an app by package name. An app already running comes back as it was left; prefix with `+` to force-stop it and start it in a fresh task. |
 | `app_stop` | Force-stop an app |
 | `app_install` | Install an APK from the host machine |
 | `app_uninstall` | Uninstall an app |
