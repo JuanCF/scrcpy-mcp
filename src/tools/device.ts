@@ -168,7 +168,7 @@ export function registerDeviceTools(server: McpServer) {
       const devices = await getDevices();
       const structured = { count: devices.length, devices };
       return {
-        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+        content: [{ type: "text" as const, text: JSON.stringify(structured) }],
         structuredContent: structured,
       };
     }
@@ -231,7 +231,7 @@ export function registerDeviceTools(server: McpServer) {
         };
 
         return {
-          content: [{ type: "text", text: JSON.stringify(info, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(info) }],
           structuredContent: info,
         };
       } catch (error) {
