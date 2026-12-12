@@ -63,7 +63,7 @@ Read the field back (`ui_find_element` on its `resourceId`, or a `screenshot`) t
 
 To send or submit, `key_event({ keycode: "ENTER" })` is more reliable than tapping a small send button.
 
-Key names `key_event` accepts include `HOME`, `BACK`, `ENTER`, `DELETE`, `TAB`, `MENU`, `APP_SWITCH`, `POWER`, `WAKEUP`, `SLEEP`, `VOLUME_UP`, `VOLUME_DOWN`, `DPAD_UP`/`DOWN`/`LEFT`/`RIGHT`/`CENTER`, `MEDIA_PLAY_PAUSE`, `MEDIA_NEXT`, `MEDIA_PREVIOUS`, `CAMERA`, `CALL`, `END_CALL`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`; any Android keycode number also works.
+Key names `key_event` accepts include `HOME`, `BACK`, `ENTER`, `DELETE`, `FORWARD_DEL`, `MOVE_HOME`, `MOVE_END`, `ESCAPE`, `SPACE`, `TAB`, `MENU`, `APP_SWITCH`, `POWER`, `WAKEUP`, `SLEEP`, `VOLUME_UP`, `VOLUME_DOWN`, `DPAD_UP`/`DOWN`/`LEFT`/`RIGHT`/`CENTER`, `MEDIA_PLAY_PAUSE`, `MEDIA_NEXT`, `MEDIA_PREVIOUS`, `CAMERA`, `CALL`, `END_CALL`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`; Android's `KEYCODE_` prefix is optional, and any Android keycode number also works.
 
 ## Scrolling
 

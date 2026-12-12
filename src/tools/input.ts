@@ -39,6 +39,21 @@ const KEYCODE_MAP: Record<string, number> = {
   BRIGHTNESS_UP: 221,
   BRIGHTNESS_DOWN: 220,
   NOTIFICATION: 83,
+  SEARCH: 84,
+  SPACE: 62,
+  ESCAPE: 111,
+  FORWARD_DEL: 112,
+  MOVE_HOME: 122,
+  MOVE_END: 123,
+  PAGE_UP: 92,
+  PAGE_DOWN: 93,
+  CUT: 277,
+  COPY: 278,
+  PASTE: 279,
+  VOLUME_MUTE: 164,
+  MEDIA_PLAY: 126,
+  MEDIA_PAUSE: 127,
+  MEDIA_STOP: 86,
 }
 
 const POINTER_ID_GENERIC_FINGER = BigInt(-2)
@@ -53,11 +68,15 @@ export function inputTextCommand(text: string): string {
   return `input text ${shellQuote(text.replace(/ /g, "%s"))}`
 }
 
-function resolveKeycode(keycode: string | number): number {
+/**
+ * A keycode number from a name in KEYCODE_MAP, with or without Android's
+ * "KEYCODE_" prefix, or from a number.
+ */
+export function resolveKeycode(keycode: string | number): number {
   if (typeof keycode === "number") {
     return keycode
   }
-  const upperKey = keycode.toUpperCase()
+  const upperKey = keycode.trim().toUpperCase().replace(/^KEYCODE_/, "")
   if (KEYCODE_MAP[upperKey] !== undefined) {
     return KEYCODE_MAP[upperKey]
   }
@@ -460,7 +479,7 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "key_event",
     {
-      description: "Send a key event to the device. Supports keycodes like HOME, BACK, ENTER, VOLUME_UP, etc.",
+      description: "Send a key event to the device. Supports keycodes like HOME, BACK, ENTER, DELETE, MOVE_HOME, MOVE_END, VOLUME_UP, etc. (Android's KEYCODE_ prefix is optional), or any Android keycode number.",
       inputSchema: {
         keycode: z.union([z.string(), z.number()]).describe("Keycode name (e.g., 'HOME', 'BACK') or numeric value"),
         serial: z.string().optional().describe("Device serial number"),
