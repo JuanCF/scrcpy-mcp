@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { createPacketReader, Packet, PacketLayout } from "../src/utils/packets.js"
+import { createPacketReader, createPayloadStream, Packet, PacketLayout } from "../src/utils/packets.js"
 import { packetLayout } from "../src/utils/scrcpy.js"
 
 function header(flags: number, size: number): Buffer {
@@ -82,6 +82,36 @@ describe("createPacketReader", () => {
   it("waits for a packet whose payload has not all arrived", () => {
     const packet = framed(0x00, "p-frame")
     expect(read("v3", [packet.subarray(0, packet.length - 1)])).toEqual([])
+  })
+})
+
+describe("createPayloadStream", () => {
+  const stream = Buffer.concat([
+    framed(0x40, "config"),
+    framed(0x00, "first"),
+    session(464, 1024),
+    framed(0x00, ""),
+    framed(0x20, "second"),
+  ])
+
+  function payload(chunks: Buffer[]): string {
+    const pieces: Buffer[] = []
+    const feed = createPayloadStream("v4", (data) => pieces.push(Buffer.from(data)))
+    for (const chunk of chunks) feed(chunk)
+    return Buffer.concat(pieces).toString()
+  }
+
+  it("passes on the media payload only, wherever the chunks split the stream", () => {
+    for (let split = 0; split <= stream.length; split++) {
+      const parts = [stream.subarray(0, split), stream.subarray(split)]
+      expect(payload(parts), `split at ${split}`).toBe("firstsecond")
+    }
+    expect(payload([...stream].map((byte) => Buffer.from([byte])))).toBe("firstsecond")
+  })
+
+  it("passes on part of a packet as soon as it arrives", () => {
+    const packet = framed(0x00, "partial")
+    expect(payload([packet.subarray(0, packet.length - 3)])).toBe("part")
   })
 })
 

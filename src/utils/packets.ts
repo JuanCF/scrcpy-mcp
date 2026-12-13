@@ -68,3 +68,47 @@ export function createPacketReader(
     pending = position < data.length ? Buffer.from(data.subarray(position)) : EMPTY
   }
 }
+
+/**
+ * Pass on the media payload of a framed stream as it arrives, a piece at a
+ * time, without waiting for a packet to be complete. For audio, where any run
+ * of PCM can be played or written: nothing is held back, so what arrives while
+ * nobody listens can be dropped at once, and what has arrived when the stream
+ * ends has already been passed on.
+ */
+export function createPayloadStream(
+  layout: PacketLayout,
+  onMedia: (data: Buffer) => void
+): (chunk: Buffer) => void {
+  const flags = FLAGS[layout]
+  let header: Buffer = EMPTY
+  // Payload bytes still to come in the current packet, and whether they are media.
+  let remaining = 0
+  let media = false
+
+  return (chunk: Buffer): void => {
+    let position = 0
+
+    while (position < chunk.length) {
+      if (remaining > 0) {
+        const end = Math.min(chunk.length, position + remaining)
+        if (media) onMedia(chunk.subarray(position, end))
+        remaining -= end - position
+        position = end
+        continue
+      }
+
+      const needed = HEADER_SIZE - header.length
+      const take = chunk.subarray(position, position + needed)
+      position += take.length
+      header = header.length > 0 ? Buffer.concat([header, take]) : Buffer.from(take)
+      if (header.length < HEADER_SIZE) break
+
+      const first = header[0]
+      const isSession = flags.session !== null && (first & flags.session) !== 0
+      remaining = isSession ? 0 : header.readUInt32BE(8)
+      media = !isSession && (first & flags.config) === 0
+      header = EMPTY
+    }
+  }
+}

@@ -211,6 +211,42 @@ describe("AudioHub", () => {
     expect(Buffer.concat(received).toString()).toBe("firstsecond")
   })
 
+  it("drops the audio of a framed packet that arrives while no sink listens", () => {
+    const received: Buffer[] = []
+    const header = Buffer.alloc(12)
+    header.writeUInt32BE(8, 8)
+    startAudioHub("test-device", socket, undefined, "v4")
+    attachAudioSink("test-device", { id: "first", write: () => {}, end: () => {} })
+    detachAudioSink("test-device", "first")
+    socket.emit("data", Buffer.concat([header, Buffer.from("idle")]))
+    attachAudioSink("test-device", {
+      id: "second",
+      write: (chunk) => received.push(chunk),
+      end: () => {},
+    })
+    socket.emit("data", Buffer.from("live"))
+
+    expect(Buffer.concat(received).toString()).toBe("live")
+  })
+
+  it("has passed on the audio already received when the socket closes mid-packet", () => {
+    const received: Buffer[] = []
+    let ended = false
+    const header = Buffer.alloc(12)
+    header.writeUInt32BE(1920, 8)
+    startAudioHub("test-device", socket, undefined, "v3")
+    attachAudioSink("test-device", {
+      id: "recording",
+      write: (chunk) => received.push(chunk),
+      end: () => { ended = true },
+    })
+    socket.emit("data", Buffer.concat([header, Buffer.alloc(960, 7)]))
+    socket.emit("close")
+
+    expect(ended).toBe(true)
+    expect(Buffer.concat(received)).toEqual(Buffer.alloc(960, 7))
+  })
+
   it("detaches a sink and stops delivering to it", () => {
     const received: Buffer[] = []
     startAudioHub("test-device", socket)
