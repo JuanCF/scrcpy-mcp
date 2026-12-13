@@ -190,6 +190,27 @@ describe("AudioHub", () => {
     expect(receivedB).toEqual([chunk])
   })
 
+  it("gives the sinks the PCM of a framed stream, header bytes left out", () => {
+    const received: Buffer[] = []
+    const packet = (pcm: string) => {
+      const header = Buffer.alloc(12)
+      header.writeUInt32BE(pcm.length, 8)
+      return Buffer.concat([header, Buffer.from(pcm)])
+    }
+    const stream = Buffer.concat([packet("first"), packet("second")])
+    // The first bytes arrive before any sink, as the header overflow does.
+    startAudioHub("test-device", socket, stream.subarray(0, 5), "v4")
+    attachAudioSink("test-device", {
+      id: "sink",
+      write: (chunk) => received.push(chunk),
+      end: () => {},
+    })
+    socket.emit("data", stream.subarray(5, 20))
+    socket.emit("data", stream.subarray(20))
+
+    expect(Buffer.concat(received).toString()).toBe("firstsecond")
+  })
+
   it("detaches a sink and stops delivering to it", () => {
     const received: Buffer[] = []
     startAudioHub("test-device", socket)

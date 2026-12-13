@@ -126,7 +126,7 @@ describe("buildServerArgs", () => {
     "control=true",
     "cleanup=true",
     "send_device_meta=true",
-    "send_frame_meta=false",
+    "send_frame_meta=true",
     "send_dummy_byte=true",
     "video_codec=h264",
   ]

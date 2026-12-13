@@ -7,6 +7,7 @@ import { execAdb, execAdbShell, resolveSerial, getScreenSize, isNetworkTransport
 import { findFfmpeg } from "./ffmpeg.js"
 import { launcherEnabled, pushLauncher } from "./launcher.js"
 import { createSpsScanner, FrameSize } from "./h264.js"
+import { createPacketReader, PacketLayout } from "./packets.js"
 import {
   ADB_PATH,
   SCRCPY_SERVER_PORT,
@@ -578,11 +579,11 @@ function isLandscape(size: FrameSize): boolean {
 
 // The server restarts its encoder at a new size when the device rotates, and
 // from then on drops every touch that still carries the old frame size. With
-// send_frame_meta=false the only sign of this in the stream is the new SPS
-// (scrcpy 3.x sends nothing else; the session packet 4.x adds cannot be framed
-// in a raw stream). The first SPS normally only sets the baseline: the size in
-// the stream header is what the server maps against, so it stays authoritative
-// until the stream actually changes. The exception is a first SPS turned the
+// scrcpy 3.x the only sign of this in the stream is the new SPS (4.x also sends
+// a session packet, but the SPS is what both versions are watched by). The
+// first SPS normally only sets the baseline: the size in the stream header is
+// what the server maps against, so it stays authoritative until the stream
+// actually changes. The exception is a first SPS turned the
 // other way from the header. scrcpy 3.x writes its header once, so a rotation
 // between the header and the first encoded frame leaves the header stale, and
 // the SPS is then the only record of the size the server really uses.
@@ -633,6 +634,9 @@ function spawnDecoder(
     "-flags", "low_delay",
     "-f", "h264",
     "-i", "pipe:0",
+    // The JPEG encoder's frame threads hold one frame back, which shows as
+    // lag whenever the screen changes and then goes quiet.
+    "-threads", "1",
     "-f", "image2pipe",
     "-vcodec", "mjpeg",
     "-q:v", "5",
@@ -691,6 +695,10 @@ function spawnDecoder(
   })
 
   ffmpeg.stderr?.on("data", (data: Buffer) => {
+    // Once its input is closed, ffmpeg complains about the last access unit
+    // delimiter, which no frame follows. Nothing is lost then.
+    const stdin = ffmpeg.stdin
+    if (stdin && (stdin.destroyed || stdin.writableEnded)) return
     console.error(`[scrcpy] [${session.serial}] ffmpeg stderr: ${data.toString().trim()}`)
   })
 
@@ -744,6 +752,17 @@ export function onFrameSizeChange(listener: FrameSizeListener): () => void {
   return () => frameSizeListeners.delete(listener)
 }
 
+// An H.264 access unit delimiter. ffmpeg's raw H.264 reader only knows a frame
+// has ended when the next one starts, so one is written after every frame: it
+// starts the next access unit at once, and the frame is decoded on arrival
+// rather than when the screen next changes.
+const ACCESS_UNIT_DELIMITER = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x09, 0xf0])
+
+// The packet layout of a server version's framed streams.
+export function packetLayout(version: string): PacketLayout {
+  return isVersionAtLeast(version, 4, 0, 0) ? "v4" : "v3"
+}
+
 function writeToDecoder(decoder: ChildProcess | null, data: Buffer): void {
   if (!decoder?.stdin || decoder.stdin.destroyed) return
   try { decoder.stdin.write(data) } catch { /* EPIPE handled in spawnDecoder */ }
@@ -752,6 +771,7 @@ function writeToDecoder(decoder: ChildProcess | null, data: Buffer): void {
 function startVideoStream(
   session: ScrcpySession,
   videoSocket: net.Socket,
+  layout: PacketLayout,
   initialData?: Buffer
 ): Promise<void> {
   let firstFrameReceived = false
@@ -837,19 +857,20 @@ function startVideoStream(
     writeToDecoder(next, fromSps)
   }
 
-  // Feed the raw H.264 stream into the decoder. (The native scrcpy viewer
-  // window, when open, runs its own independent server and does not read
-  // from here.)
-  const feed = (chunk: Buffer): void => {
+  // Feed the H.264 packets into the decoder. Session packets carry nothing
+  // the SPS does not, so they are dropped.
+  const feed = createPacketReader(layout, (packet) => {
+    if (packet.kind === "session") return
     change.fromSps = null
     change.size = null
-    scanFrameSize(chunk)
+    scanFrameSize(packet.data)
     if (change.fromSps && change.size) {
       restartDecoder(change.fromSps, change.size)
-      return
+    } else {
+      writeToDecoder(session.videoProcess, packet.data)
     }
-    writeToDecoder(session.videoProcess, chunk)
-  }
+    if (packet.kind === "media") writeToDecoder(session.videoProcess, ACCESS_UNIT_DELIMITER)
+  })
 
   videoSocket.on("error", (err: Error) => {
     console.error(`[scrcpy] Video socket error for ${session.serial}:`, err.message)
@@ -1441,7 +1462,9 @@ function buildServerOptions(
     "clipboard_autosync=false",
     "downsize_on_error=false",
     "send_device_meta=true",
-    "send_frame_meta=false",
+    // Each packet comes with its size, so the decoder can be told where a
+    // frame ends instead of waiting for the next one (see startVideoStream).
+    "send_frame_meta=true",
     "send_dummy_byte=true",
     streamMetaArg,
     "video_codec=h264",
@@ -2416,7 +2439,7 @@ async function openSession(
       const exitWatch = watchServerExit(serverProcess)
       try {
         await Promise.race([
-          startVideoStream(currentSession, socket, overflow),
+          startVideoStream(currentSession, socket, packetLayout(version), overflow),
           exitWatch.exited,
         ])
       } catch (err) {
@@ -2436,7 +2459,7 @@ async function openSession(
     }
 
     if (audioAvailable && audioSocket) {
-      startAudioHub(s, audioSocket, audioOverflow)
+      startAudioHub(s, audioSocket, audioOverflow, packetLayout(version))
     }
 
     controlSocket.on("close", () => {
