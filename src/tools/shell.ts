@@ -26,7 +26,11 @@ export function limitOutput(
 
 const EXIT_MARKER = "__scrcpy_mcp_exit_status="
 const EXIT_TERMINATOR = ";__scrcpy_mcp_exit_status_end"
-const EXIT_RECORD = /\n__scrcpy_mcp_exit_status=([0-9]+);__scrcpy_mcp_exit_status_end/g
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const EXIT_RECORD = new RegExp(
+  `\\n${escapeRegExp(EXIT_MARKER)}([0-9]+)${escapeRegExp(EXIT_TERMINATOR)}`,
+  "g"
+)
 
 /**
  * The command as sent to the device: a child shell runs the safely quoted
@@ -40,11 +44,7 @@ export function withExitStatus(command: string): string {
 
 /** Remove only the framed status record, preserving command output on both sides of it. */
 export function splitExitStatus(stdout: string): { output: string; exitCode: number | null } {
-  EXIT_RECORD.lastIndex = 0
-  let record: RegExpExecArray | null = null
-  for (let match = EXIT_RECORD.exec(stdout); match; match = EXIT_RECORD.exec(stdout)) {
-    record = match
-  }
+  const record = [...stdout.matchAll(EXIT_RECORD)].at(-1)
   if (!record) return { output: stdout.trim(), exitCode: null }
 
   const output = stdout.slice(0, record.index) + stdout.slice(record.index + record[0].length)
