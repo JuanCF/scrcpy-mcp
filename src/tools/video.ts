@@ -50,7 +50,7 @@ export function registerVideoTools(server: McpServer): void {
             : `No viewer window: ${viewer.reason}. Open the stream URL manually.`,
         }
         return {
-          content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(structured) }],
           structuredContent: structured,
         }
       } catch (error) {
@@ -61,7 +61,7 @@ export function registerVideoTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to start video stream: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }
@@ -98,7 +98,7 @@ export function registerVideoTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "No video stream is running for this device.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -106,7 +106,7 @@ export function registerVideoTools(server: McpServer): void {
         stopMjpegServer(s)
         const structured = { status: "stopped", message: "Video stream stopped." }
         return {
-          content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(structured) }],
           structuredContent: structured,
         }
       } catch (error) {
@@ -117,7 +117,7 @@ export function registerVideoTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to stop video stream: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }

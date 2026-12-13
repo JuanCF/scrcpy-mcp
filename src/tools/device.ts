@@ -168,7 +168,7 @@ export function registerDeviceTools(server: McpServer) {
       const devices = await getDevices();
       const structured = { count: devices.length, devices };
       return {
-        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+        content: [{ type: "text" as const, text: JSON.stringify(structured) }],
         structuredContent: structured,
       };
     }
@@ -231,7 +231,7 @@ export function registerDeviceTools(server: McpServer) {
         };
 
         return {
-          content: [{ type: "text", text: JSON.stringify(info, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(info) }],
           structuredContent: info,
         };
       } catch (error) {
@@ -312,7 +312,7 @@ export function registerDeviceTools(server: McpServer) {
   server.registerTool(
     "connect_wifi",
     {
-      description: "Enable WiFi ADB and connect to the device wirelessly. Returns the connection address, to pass as serial from then on. The device must be on Wi-Fi and plugged in over USB. When it returns, the Wi-Fi connection is already up, so the USB cable can be unplugged right away; tell the user. After unplugging, this device's USB entry leaves device_list and it stays listed at the returned address. Switching ADB to Wi-Fi restarts it on the device, so an active scrcpy session is stopped first; start a new one with the returned address.",
+      description: "Switch the device to ADB over Wi-Fi and connect to it. The device must be on Wi-Fi and plugged in over USB. Returns the address to use as serial from then on. When it returns the Wi-Fi link is up and the USB cable can be unplugged; tell the user. After unplugging, device_list shows the device only at that address. ADB restarts on the device, which stops an active scrcpy session: start a new one with the returned address.",
       inputSchema: {
         port: z
           .number()

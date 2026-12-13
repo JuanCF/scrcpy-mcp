@@ -5,6 +5,7 @@ import { execAdb, execAdbRaw, execAdbShell, resolveSerial, shellQuote } from "..
 import { ADB_PATH } from "../utils/constants.js"
 import { getSession, getLatestFrame, waitForScreenToSettle } from "../utils/scrcpy.js"
 import { describeExit, earlyExit, outputTail, type ProcessExit } from "../utils/process.js"
+import { findFfmpeg } from "../utils/ffmpeg.js"
 
 interface RecordingSession {
   proc: ChildProcess;
@@ -106,12 +107,49 @@ async function stopScreenrecordOnDevice(serial: string, remotePath: string): Pro
 // recording. A failing screenrecord exits within about half a second.
 const SCREEN_RECORD_STARTUP_GRACE_MS = 1000
 
+// The long side an ADB screenshot is scaled to: a session's default frame
+// size, so a screenshot costs the same with or without one. Image tokens grow
+// with the pixel count: a 720x1600 PNG is about 1,540 tokens, 464x1024 about 630.
+export const DEFAULT_SCREENSHOT_MAX_SIZE = 1024
+const SCREENSHOT_ENCODE_TIMEOUT_MS = 10000
+
+/** The ffmpeg filter that fits an image within maxSize on its long side, never enlarging it. */
+export function fitWithinFilter(maxSize: number): string {
+  return `scale='if(gte(iw,ih),min(iw,${maxSize}),-2)':'if(gte(iw,ih),-2,min(ih,${maxSize}))'`
+}
+
+/** Re-encode a PNG or JPEG image as a JPEG that fits within maxSize on its long side. */
+async function fitAsJpeg(image: Buffer, maxSize: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const ffmpeg = spawn(findFfmpeg(), [
+      "-loglevel", "error", "-f", "image2pipe", "-i", "pipe:0",
+      "-vf", fitWithinFilter(maxSize), "-frames:v", "1",
+      "-q:v", "5", "-f", "image2", "-vcodec", "mjpeg", "pipe:1",
+    ], { stdio: ["pipe", "pipe", "pipe"] })
+    const out: Buffer[] = []
+    let err = ""
+    const timer = setTimeout(() => ffmpeg.kill("SIGKILL"), SCREENSHOT_ENCODE_TIMEOUT_MS)
+    ffmpeg.stdout.on("data", (chunk: Buffer) => out.push(chunk))
+    ffmpeg.stderr.on("data", (chunk: Buffer) => { err += chunk.toString() })
+    ffmpeg.on("error", (error) => { clearTimeout(timer); reject(error) })
+    ffmpeg.on("close", (code) => {
+      clearTimeout(timer)
+      const jpeg = Buffer.concat(out)
+      if (code === 0 && jpeg.length > 0) resolve(jpeg)
+      else reject(new Error(`ffmpeg could not re-encode the screenshot (exit ${code}): ${err.trim()}`))
+    })
+    ffmpeg.stdin.on("error", () => {})
+    ffmpeg.stdin.end(image)
+  })
+}
+
 export function registerVisionTools(server: McpServer) {
   server.registerTool(
     "screenshot",
     {
       description: "Take a screenshot of the Android device screen. Returns the image as base64. With a scrcpy session, right after an input (tap, key, text, rotation, app start) it first waits for the screen to settle, at most 2 s over USB and 3 s over Wi-Fi, so the image shows the result of that input.",
       inputSchema: {
+        maxSize: z.number().int().min(160).max(4096).optional().describe("Fit the image within this many pixels on its long side (default: the session's frame, else 1024). Image tokens grow with the pixel count: 1024 is about 630 tokens, 800 about 380, 640 about 250"),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: {
@@ -125,39 +163,35 @@ export function registerVisionTools(server: McpServer) {
         openWorldHint: true,
       },
     },
-    async ({ serial }) => {
+    async ({ maxSize, serial }) => {
       const s = await resolveSerial(serial);
+      const image = (data: Buffer, mimeType: string, source: string) => ({
+        content: [{ type: "image" as const, data: data.toString("base64"), mimeType }],
+        structuredContent: { mimeType, encoding: "base64", source },
+      });
 
       const session = getSession(s);
       if (session && session.controlSocket && !session.controlSocket.destroyed) {
         await waitForScreenToSettle(s);
         const frame = getLatestFrame(s);
         if (frame && frame.length > 0) {
-          return {
-            content: [
-              {
-                type: "image" as const,
-                data: frame.toString("base64"),
-                mimeType: "image/jpeg",
-              },
-            ],
-            structuredContent: { mimeType: "image/jpeg", encoding: "base64", source: "scrcpy" },
-          };
+          if (maxSize === undefined) return image(frame, "image/jpeg", "scrcpy");
+          try {
+            return image(await fitAsJpeg(frame, maxSize), "image/jpeg", "scrcpy");
+          } catch (error) {
+            console.error(`[screenshot] ${(error as Error).message}; returning the full frame`);
+            return image(frame, "image/jpeg", "scrcpy");
+          }
         }
       }
 
-      const pngBuffer = await execAdbRaw(["-s", s, "exec-out", "screencap", "-p"]);
-
-      return {
-        content: [
-          {
-            type: "image" as const,
-            data: pngBuffer.toString("base64"),
-            mimeType: "image/png",
-          },
-        ],
-        structuredContent: { mimeType: "image/png", encoding: "base64", source: "adb" },
-      };
+      const png = await execAdbRaw(["-s", s, "exec-out", "screencap", "-p"]);
+      try {
+        return image(await fitAsJpeg(png, maxSize ?? DEFAULT_SCREENSHOT_MAX_SIZE), "image/jpeg", "adb");
+      } catch (error) {
+        console.error(`[screenshot] ${(error as Error).message}; returning the PNG`);
+        return image(png, "image/png", "adb");
+      }
     }
   );
 

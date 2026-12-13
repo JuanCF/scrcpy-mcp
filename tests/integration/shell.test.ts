@@ -19,6 +19,37 @@ describe("Shell and Version Tools Integration", () => {
 
       expect(output).toContain("scrcpy-mcp-shell-test")
     })
+
+    it("should return a failing command's output with its exit status", async () => {
+      const result = await callTool("shell_exec", {
+        command: "echo printed-first; grep -q no-such-text /proc/version",
+      })
+      const data = result.structuredContent as { output: string; exitCode: number | null }
+
+      expect(result.isError).toBeFalsy()
+      expect(data.exitCode).toBe(1)
+      expect(data.output).toContain("printed-first")
+    })
+
+    it("should return a status for command syntax errors", async () => {
+      const result = await callTool("shell_exec", { command: "if" })
+      const data = result.structuredContent as { exitCode: number | null }
+
+      expect(result.isError).toBeFalsy()
+      expect(data.exitCode).not.toBe(0)
+      expect(data.exitCode).not.toBeNull()
+    })
+
+    it("should preserve quotes and an explicit exit status", async () => {
+      const result = await callTool("shell_exec", {
+        command: "printf '%s\\n' 'quoted output'; exit 7",
+      })
+      const data = result.structuredContent as { output: string; exitCode: number | null }
+
+      expect(result.isError).toBeFalsy()
+      expect(data.output).toBe("quoted output")
+      expect(data.exitCode).toBe(7)
+    })
   })
 
   describe("version", () => {
