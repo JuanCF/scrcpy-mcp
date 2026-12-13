@@ -281,7 +281,7 @@ All input tools use scrcpy (~5-10ms) when a session is active, otherwise fall ba
 
 | Tool | Description |
 |------|-------------|
-| `ui_dump` | Dump the full UI hierarchy as XML |
+| `ui_dump` | Dump the UI hierarchy: one line per element by default (about a fifth the size of the XML), or uiautomator's raw XML with `format: "xml"` |
 | `ui_find_element` | Find elements by text, resource ID, class name, or content description. Returns tap coordinates. |
 
 ### Shell & Files

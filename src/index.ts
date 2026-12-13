@@ -18,6 +18,7 @@ import { registerFileTools } from "./tools/files.js"
 import { registerVideoTools } from "./tools/video.js"
 import { registerAudioTools } from "./tools/audio.js"
 import { installShutdownHandlers } from "./utils/shutdown.js"
+import { dialectFreeSchema } from "./utils/schema.js"
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string }
 
@@ -32,11 +33,25 @@ async function loadBundledSkills(): Promise<SkillCatalog | null> {
   }
 }
 
+type ToolRegistrar = (name: string, config: Record<string, unknown>, callback: unknown) => unknown
+
+/** Registers every tool's schemas without the "$schema" key (see dialectFreeSchema). */
+function leaveOutSchemaDialects(server: McpServer): void {
+  const register = server.registerTool.bind(server) as unknown as ToolRegistrar
+  const registerTool: ToolRegistrar = (name, config, callback) => register(name, {
+    ...config,
+    inputSchema: dialectFreeSchema(config.inputSchema),
+    outputSchema: dialectFreeSchema(config.outputSchema),
+  }, callback)
+  server.registerTool = registerTool as unknown as typeof server.registerTool
+}
+
 function createServer(skills: SkillCatalog | null) {
   const server = new McpServer({
     name: "scrcpy-mcp",
     version,
   })
+  leaveOutSchemaDialects(server)
 
   registerSessionTools(server)
   registerDeviceTools(server)

@@ -13,12 +13,22 @@ describe("UI Tools Integration", () => {
 
   describe("ui_dump", () => {
     it("should dump the current UI hierarchy as XML", async () => {
-      const result = await callTool("ui_dump")
+      const result = await callTool("ui_dump", { format: "xml" })
       const xml = String(parseResult(result))
 
       expect(xml.length).toBeGreaterThan(0)
       expect(xml.startsWith("<")).toBe(true)
       expect(xml).toContain("node")
+    })
+
+    it("should dump it one line per element by default, much smaller than the XML", async () => {
+      const compact = String(parseResult(await callTool("ui_dump")))
+      const xml = String(parseResult(await callTool("ui_dump", { format: "xml" })))
+
+      expect(compact).toMatch(/^rotation=\d\n/)
+      expect(compact).toMatch(/\[\d+,\d+\]\[\d+,\d+\]/)
+      expect(compact).not.toContain("<node")
+      expect(compact.length).toBeLessThan(xml.length / 2)
     })
   })
 

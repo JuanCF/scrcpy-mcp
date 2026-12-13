@@ -62,7 +62,7 @@ export function registerSessionTools(server: McpServer): void {
             : "scrcpy session active for input, but the video stream is unavailable on this device; screenshots will fall back to adb screencap.",
         }
         return {
-          content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(structured) }],
           structuredContent: structured,
         }
       } catch (error) {
@@ -73,7 +73,7 @@ export function registerSessionTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to start scrcpy session: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }
@@ -129,7 +129,7 @@ export function registerSessionTools(server: McpServer): void {
   server.registerTool(
     "version",
     {
-      description: "Report which scrcpy version is being used by the MCP server. The version always describes the scrcpy-server file the session pushes: it comes from the SCRCPY_SERVER_VERSION environment variable, or from the scrcpy client belonging to the same install as that server, or a built-in default.",
+      description: "Report the version of the scrcpy-server a session pushes, and where it came from: the SCRCPY_SERVER_VERSION environment variable, the scrcpy client of the same install, or a built-in default.",
       inputSchema: {},
       outputSchema: {
         version: z.string().describe("Scrcpy version string (e.g. '4.0', '2.7')"),

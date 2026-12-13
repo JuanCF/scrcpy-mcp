@@ -75,12 +75,14 @@ async function waitFor<T>(
 async function shell(command: string): Promise<string> {
   const result = await callTool("shell_exec", { command })
   expect(result.isError, `shell_exec failed: ${command}`).toBeFalsy()
-  return (result.structuredContent as { output: string }).output.trim()
+  const { output, exitCode } = result.structuredContent as { output: string; exitCode: number | null }
+  expect(exitCode, `${command} exited with ${exitCode}: ${output}`).toBe(0)
+  return output.trim()
 }
 
 /** The display's rotation in quarter turns, as uiautomator reports it. */
 async function displayRotation(): Promise<number> {
-  const xml = String(parseResult(await callTool("ui_dump")))
+  const xml = String(parseResult(await callTool("ui_dump", { format: "xml" })))
   const match = xml.match(/<hierarchy[^>]*\brotation="(\d)"/)
   if (!match) throw new Error("ui_dump returned no hierarchy rotation")
   return parseInt(match[1], 10)
@@ -142,7 +144,7 @@ async function settingsTitles(): Promise<Row[]> {
 }
 
 async function settingsCardAreas(): Promise<Rect[]> {
-  const xml = String(parseResult(await callTool("ui_dump")))
+  const xml = String(parseResult(await callTool("ui_dump", { format: "xml" })))
   return [...xml.matchAll(SETTINGS_CARD_AREA)].map((match) => {
     const [left, top, right, bottom] = match.slice(1).map(Number)
     return { left, top, right, bottom }

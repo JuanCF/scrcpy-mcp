@@ -156,7 +156,7 @@ function stoppedWhileStarting() {
       text: JSON.stringify({
         status: "error",
         message: "The audio stream was stopped by stop_audio_stream while it was starting.",
-      }, null, 2),
+      }),
     }],
     isError: true as const,
   }
@@ -271,7 +271,7 @@ export function registerAudioTools(server: McpServer): void {
   server.registerTool(
     "audio_record_start",
     {
-      description: "Start capturing device audio to a file on the host. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Recordings are automatically stopped after maxDuration seconds (default 300). Unlike screen_record_* this writes to the host filesystem directly.",
+      description: "Start recording device audio to a file on the host, stopped automatically after maxDuration seconds (default 300). Requires Android 11+. The default source, REMOTE_SUBMIX, MUTES the device's speakers while recording; audioSource='playback' with audioDup=true (Android 13+) keeps the device audible. Restarts the scrcpy session if it was started without audio.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
         localPath: z.string().optional().describe("Host path for the recording (default ./scrcpy-mcp-audio-<timestamp>.wav)"),
@@ -307,7 +307,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "ffmpeg was not found on the host. Install ffmpeg or set FFMPEG_PATH.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -320,7 +320,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "An audio recording is already in progress for this device.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -339,7 +339,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "Audio capture is unavailable on this device (Android < 11 or capture failure).",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -356,7 +356,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: `Not enough free space for a ${maxDuration}s recording: need ${requiredBytes} bytes, only ${availableBytes} bytes available on the target volume.`,
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -373,7 +373,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: `ffmpeg failed to start: ${(err as Error).message}`,
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -386,7 +386,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "The audio stream is not available for this device; the scrcpy audio hub is not running.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -413,7 +413,7 @@ export function registerAudioTools(server: McpServer): void {
           message: `Recording audio to ${outputPath} (${format}, max ${maxDuration}s). Device speakers are ${deviceMuted(audioSource, audioDup) ? "muted" : "audible"}.`,
         }
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(structured) }],
           structuredContent: structured,
         }
       } catch (error) {
@@ -424,7 +424,7 @@ export function registerAudioTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to start audio recording: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }
@@ -468,7 +468,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "No audio recording is in progress for this device.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -501,7 +501,7 @@ export function registerAudioTools(server: McpServer): void {
                 status: "error",
                 localPath: sink.outputPath,
                 message: `Audio recording failed: ${reason}.`,
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -528,7 +528,7 @@ export function registerAudioTools(server: McpServer): void {
           message: `Recording saved to ${sink.outputPath} (${sizeBytes} bytes${sink.killed ? ", ffmpeg was force-killed" : ""})${reasonText}.`,
         }
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(structured) }],
           structuredContent: structured,
         }
       } catch (error) {
@@ -539,7 +539,7 @@ export function registerAudioTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to stop audio recording: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }
@@ -550,7 +550,7 @@ export function registerAudioTools(server: McpServer): void {
   server.registerTool(
     "start_audio_stream",
     {
-      description: "Stream device audio to the host's speakers via ffplay. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while streaming. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio.",
+      description: "Stream device audio to the host's speakers via ffplay. Requires Android 11+. The default source, REMOTE_SUBMIX, MUTES the device's speakers while streaming; audioSource='playback' with audioDup=true (Android 13+) keeps the device audible. Restarts the scrcpy session if it was started without audio.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
         audioSource: audioSourceSchema.describe("Audio source"),
@@ -582,7 +582,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "ffplay was not found on the host. Install ffmpeg (which includes ffplay) or set FFPLAY_PATH.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -595,7 +595,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "An audio stream is already playing for this device.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -615,7 +615,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "Audio capture is unavailable on this device (Android < 11 or capture failure).",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -634,7 +634,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: (err as Error).message,
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -650,7 +650,7 @@ export function registerAudioTools(server: McpServer): void {
           message: `Streaming audio from ${audioSource} to host speakers. Device speakers are ${deviceMuted(audioSource, audioDup) ? "muted" : "audible"}.`,
         }
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(structured) }],
           structuredContent: structured,
         }
       } catch (error) {
@@ -661,7 +661,7 @@ export function registerAudioTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to start audio stream: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }
@@ -704,7 +704,7 @@ export function registerAudioTools(server: McpServer): void {
               message: "The audio stream was still starting; it is cancelled and will not play.",
             }
             return {
-              content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+              content: [{ type: "text" as const, text: JSON.stringify(structured) }],
               structuredContent: structured,
             }
           }
@@ -714,7 +714,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "No audio stream is playing for this device.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -724,7 +724,7 @@ export function registerAudioTools(server: McpServer): void {
         detachAudioSink(s, "playback")
         const structured = { status: "stopped", message: "Audio stream stopped." }
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(structured) }],
           structuredContent: structured,
         }
       } catch (error) {
@@ -735,7 +735,7 @@ export function registerAudioTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to stop audio stream: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }
@@ -746,7 +746,7 @@ export function registerAudioTools(server: McpServer): void {
   server.registerTool(
     "audio_capture",
     {
-      description: "Capture a bounded clip of device audio and return it as an audio content block. Uses REMOTE_SUBMIX by default, which MUTES the device's own speakers while capturing. Use audioSource='playback' with audioDup=true (Android 13+) to keep the device audible. Requires Android 11+. Restarts the scrcpy session if it was started without audio. Returns the audio to the caller as an audio content block — use audio_record_start to write a long capture to a file on the host instead.",
+      description: "Capture a short clip of device audio and return it as an audio content block (for a long capture to a file on the host, use audio_record_start). Requires Android 11+. The default source, REMOTE_SUBMIX, MUTES the device's speakers while capturing; audioSource='playback' with audioDup=true (Android 13+) keeps the device audible. Restarts the scrcpy session if it was started without audio.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
         durationSeconds: z.number().int().positive().max(30).optional().describe("Capture duration in seconds (default 5; halved to 2.5 when libopus is unavailable and WAV fallback is used)"),
@@ -785,7 +785,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "ffmpeg was not found on the host. Install ffmpeg or set FFMPEG_PATH.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -799,7 +799,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "An audio capture is already in progress for this device.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -822,7 +822,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "Audio capture is unavailable on this device (Android < 11 or capture failure).",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -840,7 +840,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: `ffmpeg failed to start: ${(err as Error).message}`,
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -854,7 +854,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: "The audio stream is not available for this device; the scrcpy audio hub is not running.",
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -903,7 +903,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: `Failed to read captured audio clip: ${(err as Error).message}`,
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -916,7 +916,7 @@ export function registerAudioTools(server: McpServer): void {
               text: JSON.stringify({
                 status: "error",
                 message: `Audio capture failed: ${sink.failure}`,
-              }, null, 2),
+              }),
             }],
             isError: true as const,
           }
@@ -941,7 +941,7 @@ export function registerAudioTools(server: McpServer): void {
         return {
           content: [
             { type: "audio" as const, data: base64, mimeType: sink.mimeType },
-            { type: "text" as const, text: JSON.stringify(structured, null, 2) },
+            { type: "text" as const, text: JSON.stringify(structured) },
           ],
           structuredContent: structured,
         }
@@ -953,7 +953,7 @@ export function registerAudioTools(server: McpServer): void {
             text: JSON.stringify({
               status: "error",
               message: `Failed to capture audio: ${err.message}`,
-            }, null, 2),
+            }),
           }],
           isError: true as const,
         }
