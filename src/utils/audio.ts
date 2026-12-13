@@ -11,6 +11,7 @@ import {
   AUDIO_BYTES_PER_SAMPLE,
 } from "./constants.js"
 import { findFfmpeg, findFfplay, probeBinary } from "./ffmpeg.js"
+import { createPayloadStream, PacketLayout } from "./packets.js"
 
 export interface AudioSink {
   id: string
@@ -41,16 +42,23 @@ export function onAudioHubStopped(listener: (serial: string) => void): () => voi
   }
 }
 
+/**
+ * Fan the audio socket's PCM out to the attached sinks. With a layout, the
+ * stream is framed (send_frame_meta=true) and the sinks get the packets'
+ * payloads, as they arrive; without one, it is raw PCM and they get the chunks
+ * as they come. Either way, what arrives while no sink is attached is dropped.
+ */
 export function startAudioHub(
   serial: string,
   socket: net.Socket,
-  initial?: Buffer
+  initial?: Buffer,
+  layout?: PacketLayout
 ): void {
   stopAudioHub(serial)
 
   const sinks = new Map<string, AudioSink>()
 
-  const onData = (chunk: Buffer) => {
+  const deliver = (chunk: Buffer) => {
     if (sinks.size === 0) return
     for (const [id, sink] of sinks) {
       try {
@@ -61,6 +69,8 @@ export function startAudioHub(
       }
     }
   }
+
+  const onData = layout ? createPayloadStream(layout, deliver) : deliver
 
   const onError = (err: Error) => {
     console.error(`[audio] Socket error for ${serial}:`, err.message)
