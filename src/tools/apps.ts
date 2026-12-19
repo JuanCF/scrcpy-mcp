@@ -38,18 +38,54 @@ const FLAG_ACTIVITY_NEW_TASK = 0x10000000
 const FLAG_ACTIVITY_RESET_TASK_IF_NEEDED = 0x00200000
 const FLAG_ACTIVITY_CLEAR_TASK = 0x00008000
 
+const LAUNCHER_CATEGORY = "android.intent.category.LAUNCHER"
+const ACTIVITY_CATEGORIES = [
+  LAUNCHER_CATEGORY,
+  "android.intent.category.INFO",
+  "android.intent.category.LEANBACK_LAUNCHER",
+]
+
+interface LaunchActivity {
+  component: string
+  category: string
+}
+
+type ActivityLookup =
+  | { status: "found"; activity: LaunchActivity }
+  | { status: "not-found" }
+  | { status: "unavailable"; reason: string }
+
 /**
- * The launcher activity in `cmd package resolve-activity --brief` output, as
- * "package/activity"; null when the package has none ("No activity found").
+ * The first activity in `cmd package query-activities --brief` output, as
+ * "package/activity"; null when the package has none ("No activities found").
  * Throws on output it does not recognize, as from a device without that
  * command (before Android 7).
  */
 export function launcherComponent(output: string): string | null {
   const lines = output.trim().split("\n").map((line) => line.trim())
-  if (lines.includes("No activity found")) return null
-  const component = lines.at(-1) ?? ""
-  if (/^[\w.]+\/[\w.$]+$/.test(component)) return component
-  throw new Error(`Unexpected resolve-activity output: ${output.trim()}`)
+  if (lines.length === 1 && lines[0] === "No activities found") return null
+  if (/^\d+ activities found:$/.test(lines[0])) {
+    const component = lines.slice(1).find((line) => /^[\w.]+\/[\w.$]+$/.test(line))
+    if (component) return component
+  }
+  throw new Error(`Unexpected query-activities output: ${output.trim()}`)
+}
+
+async function findLaunchActivity(serial: string, packageName: string): Promise<ActivityLookup> {
+  for (const category of ACTIVITY_CATEGORIES) {
+    let component: string | null
+    try {
+      component = launcherComponent(await execAdbShell(
+        serial,
+        "cmd package query-activities --brief -a android.intent.action.MAIN " +
+          `-c ${category} ${packageName}`
+      ))
+    } catch (error) {
+      return { status: "unavailable", reason: (error as Error).message }
+    }
+    if (component) return { status: "found", activity: { component, category } }
+  }
+  return { status: "not-found" }
 }
 
 /**
@@ -59,10 +95,14 @@ export function launcherComponent(output: string): string | null {
  * device shell would expand "$HomeActivity" to nothing. launcherComponent()
  * only accepts names without quotes.
  */
-export function amStartCommand(component: string, clearTask: boolean): string {
+export function amStartCommand(
+  component: string,
+  clearTask: boolean,
+  category = LAUNCHER_CATEGORY
+): string {
   const flags = FLAG_ACTIVITY_NEW_TASK |
     (clearTask ? FLAG_ACTIVITY_CLEAR_TASK : FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-  return "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
+  return `am start -a android.intent.action.MAIN -c ${category} ` +
     `-f 0x${flags.toString(16)} -n '${component}'`
 }
 
@@ -80,7 +120,7 @@ export function amStartError(stdout: string, stderr: string): string | null {
 }
 
 /**
- * Launch through monkey, for devices without `cmd package resolve-activity`.
+ * Launch through monkey, for devices without `cmd package query-activities`.
  * Monkey turns auto-rotate on and leaves it on, so the setting is put back.
  */
 async function startAppViaMonkey(serial: string, packageName: string): Promise<void> {
@@ -96,29 +136,26 @@ async function startAppViaMonkey(serial: string, packageName: string): Promise<v
 }
 
 /**
- * Launch through `am start`. Monkey, used before, turned auto-rotate on as a
- * side effect, and neither it nor scrcpy's START_APP can clear the app's task.
+ * Launch through `am start`, reusing the handler's activity lookup. Monkey,
+ * used before, turned auto-rotate on as a side effect, and neither it nor
+ * scrcpy's START_APP can clear the app's task.
  */
 async function startAppViaAdb(
   serial: string,
   packageName: string,
-  clearTask: boolean
+  clearTask: boolean,
+  lookup: Exclude<ActivityLookup, { status: "not-found" }>
 ): Promise<void> {
-  let component: string | null
-  try {
-    component = launcherComponent(await execAdbShell(
-      serial,
-      "cmd package resolve-activity --brief -a android.intent.action.MAIN " +
-        `-c android.intent.category.LAUNCHER ${packageName}`
-    ))
-  } catch (error) {
-    console.error(`[app_start] resolve-activity unavailable, using monkey: ${(error as Error).message}`)
+  if (lookup.status === "unavailable") {
+    console.error("[app_start] Launching through monkey")
     await startAppViaMonkey(serial, packageName)
     return
   }
-  if (!component) throw new Error(`No launchable activity found for ${packageName}`)
 
-  const { stdout, stderr } = await execAdb(["-s", serial, "shell", amStartCommand(component, clearTask)])
+  const { component, category } = lookup.activity
+  const { stdout, stderr } = await execAdb([
+    "-s", serial, "shell", amStartCommand(component, clearTask, category),
+  ])
   const failure = amStartError(stdout, stderr)
   if (failure) throw new Error(`am start failed for ${component}: ${failure}`)
 }
@@ -161,6 +198,20 @@ export function registerAppTools(server: McpServer): void {
           return toolError(`Invalid package name: ${actualPackageName}`)
         }
 
+        const lookup = await findLaunchActivity(s, actualPackageName)
+        if (lookup.status === "not-found") {
+          return toolError(
+            `No launchable activity found for ${actualPackageName}. ` +
+              "Use app_list to find the correct package name."
+          )
+        }
+        if (lookup.status === "unavailable") {
+          console.error(
+            `[app_start] Could not check ${actualPackageName} for a launchable activity, ` +
+              `launching anyway: ${lookup.reason}`
+          )
+        }
+
         if (forceStop) {
           try {
             await execAdbShell(s, `am force-stop ${actualPackageName}`)
@@ -186,7 +237,7 @@ export function registerAppTools(server: McpServer): void {
           }
         }
 
-        await startAppViaAdb(s, actualPackageName, forceStop)
+        await startAppViaAdb(s, actualPackageName, forceStop, lookup)
 
         return dataOk({
           success: true,
