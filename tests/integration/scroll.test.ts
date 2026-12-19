@@ -5,6 +5,7 @@ import {
   callTool,
   parseResult,
   expectActionOk,
+  readScreen,
   stopSessionOrFail,
 } from "./mcp-client.js"
 
@@ -69,9 +70,9 @@ async function waitFor<T>(
 }
 
 async function titleRows(): Promise<Row[]> {
-  const found = parseResult(
-    await callTool("ui_find_element", { resourceId: "android:id/title" })
-  ) as { elements: Row[] }
+  const found = await readScreen("ui_find_element", {
+    resourceId: "android:id/title",
+  }) as { elements: Row[] }
   return found.elements.filter((row) => row.text.length > 0 && onScreen(row))
 }
 
