@@ -81,6 +81,7 @@ A finger moving up (y1 > y2) reveals content below. Keep swipes inside the scrol
 
 - `app_start` brings an app to the front and **reuses its existing task**: you usually land wherever it was left (a few apps, Settings among them, return to their start screen anyway).
 - Prefix the package with `+` (`"+com.android.settings"`) for a clean start: the app is force-stopped and opens in a fresh task, on its start screen, with nothing left over from before.
+- If `app_start` reports no launchable activity, the package name is wrong or the package has no screen to open. Use `app_list` to find the right installed package name.
 - A plain launch can land on a screen of another app that was opened from this one earlier. If `app_current` names another package after a launch, launch again with `+` or press `BACK`.
 - A tap inside one app can open another (a Settings row that opens the vendor's account app, a link that opens the browser). `app_current` tells you which app is in front: check it after such a tap, a launch, or a `BACK` that may have left the app.
 - `HOME` then `app_start` is a dependable way back to a known state when navigation gets confusing.

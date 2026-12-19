@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { connectClient, disconnectClient, callTool, parseResult, stopSessionOrFail } from "./mcp-client.js"
 
 const SETTINGS_PACKAGE = "com.android.settings"
+const MISSPELLED_PACKAGE = "com.android.setings"
 
 interface CurrentApp {
   packageName: string
@@ -83,7 +84,7 @@ describe("App Tools Integration", () => {
   })
 
   // app_start has two execution paths: the scrcpy control-socket fast path when a
-  // session is live, and the ADB `monkey` fallback otherwise. Both report the same
+  // session is live, and the ADB `am start` path otherwise. Both report the same
   // success message, so `source` is the only thing that tells them apart — hence a
   // case per path, each asserting it.
   describe("app_start", () => {
@@ -103,6 +104,17 @@ describe("App Tools Integration", () => {
       expect(parsed.success).toBe(true)
       expect(parsed.message).toContain(SETTINGS_PACKAGE)
       expect(parsed.source).toBe("adb")
+    }, 30000)
+
+    it("should report a misspelled package as an error when no session is active", async () => {
+      await stopSessionOrFail()
+
+      const result = await callTool("app_start", { packageName: MISSPELLED_PACKAGE })
+      const parsed = parseResult(result) as { error?: boolean; message: string }
+
+      expect(result.isError || parsed.error).toBe(true)
+      expect(parsed.message).toContain(MISSPELLED_PACKAGE)
+      expect(parsed.message).toContain("app_list")
     }, 30000)
 
     describe("with an active scrcpy session", () => {
@@ -138,6 +150,15 @@ describe("App Tools Integration", () => {
         // fast path is broken.
         expect(parsed.source).toBe("scrcpy")
       }, 30000)
+
+      it("should report a misspelled package as an error", async () => {
+        const result = await callTool("app_start", { packageName: MISSPELLED_PACKAGE })
+        const parsed = parseResult(result) as { error?: boolean; message: string }
+
+        expect(result.isError || parsed.error).toBe(true)
+        expect(parsed.message).toContain(MISSPELLED_PACKAGE)
+        expect(parsed.message).toContain("app_list")
+      }, 30000)
     })
   })
 
@@ -145,8 +166,8 @@ describe("App Tools Integration", () => {
     it("should return the foreground app", async () => {
       await callTool("app_start", { packageName: SETTINGS_PACKAGE })
 
-      // app_start fires `monkey -p ...` and returns without waiting for the
-      // activity to resume, so poll instead of reading app_current once — the
+      // app_start returns without waiting for the activity to resume, so poll
+      // instead of reading app_current once — the
       // launcher can still be the resumed activity for a moment after.
       const parsed = await waitForForegroundApp(SETTINGS_PACKAGE)
 

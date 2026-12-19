@@ -64,24 +64,38 @@ describe("app_uninstall success detection", () => {
 })
 
 describe("launcherComponent", () => {
-  // As printed on Android 10 (Nokia 8 Sirocco) and Android 14 (Galaxy A04e).
-  it("returns the component on the last line", () => {
-    const output = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n" +
-      "com.android.settings/.Settings\n"
+  // As printed by query-activities on Android 14 (Galaxy A04e).
+  it("returns the activity from a single match", () => {
+    const output = "1 activities found:\n" +
+      "  Activity #0:\n" +
+      "    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n" +
+      "    com.android.settings/.Settings\n"
     expect(launcherComponent(output)).toBe("com.android.settings/.Settings")
   })
 
-  it("accepts a fully qualified activity and an inner class", () => {
-    expect(launcherComponent("x\ncom.example.app/com.example.app.ui.Main$Alias"))
-      .toBe("com.example.app/com.example.app.ui.Main$Alias")
+  it("returns the first activity when there are several matches", () => {
+    const output = "2 activities found:\n" +
+      "  Activity #0:\n" +
+      "    com.example.app/.FirstActivity\n" +
+      "  Activity #1:\n" +
+      "    com.example.app/.SecondActivity\n"
+    expect(launcherComponent(output)).toBe("com.example.app/.FirstActivity")
   })
 
-  it("returns null for a package without a launcher activity", () => {
-    expect(launcherComponent("No activity found\n")).toBeNull()
+  it("accepts a fully qualified inner class name", () => {
+    const output = "1 activities found:\n" +
+      "  Activity #0:\n" +
+      "    com.example.app/com.example.app.ui.Main$Alias\n"
+    expect(launcherComponent(output)).toBe("com.example.app/com.example.app.ui.Main$Alias")
   })
 
-  it("throws on output from a device without resolve-activity", () => {
-    expect(() => launcherComponent("Unknown command: resolve-activity")).toThrow(/Unexpected/)
+  it("returns null when no activities are found", () => {
+    expect(launcherComponent("No activities found\n")).toBeNull()
+  })
+
+  it("throws on output from a device without query-activities", () => {
+    expect(() => launcherComponent("Unknown command: query-activities"))
+      .toThrow("Unexpected query-activities output: Unknown command: query-activities")
   })
 })
 
@@ -91,6 +105,14 @@ describe("amStartCommand", () => {
       "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
         "-f 0x10200000 -n 'com.android.settings/.Settings'"
     )
+  })
+
+  it("uses the category where the activity was found", () => {
+    expect(amStartCommand(
+      "com.samsung.android.lool/.main.MainActivity",
+      false,
+      "android.intent.category.INFO"
+    )).toContain("-c android.intent.category.INFO ")
   })
 
   it("clears the task for a fresh start: NEW_TASK | CLEAR_TASK", () => {
