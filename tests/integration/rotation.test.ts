@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
-import { connectClient, disconnectClient, callTool, parseResult, stopSessionOrFail } from "./mcp-client.js"
+import {
+  connectClient,
+  disconnectClient,
+  callTool,
+  parseResult,
+  readScreen,
+  stopSessionOrFail,
+} from "./mcp-client.js"
 
 // Regression coverage for issue #66: touches must land where they were aimed
 // when the display is not in its natural orientation, both when a session
@@ -82,7 +89,7 @@ async function shell(command: string): Promise<string> {
 
 /** The display's rotation in quarter turns, as uiautomator reports it. */
 async function displayRotation(): Promise<number> {
-  const xml = String(parseResult(await callTool("ui_dump", { format: "xml" })))
+  const xml = String(await readScreen("ui_dump", { format: "xml" }))
   const match = xml.match(/<hierarchy[^>]*\brotation="(\d)"/)
   if (!match) throw new Error("ui_dump returned no hierarchy rotation")
   return parseInt(match[1], 10)
@@ -137,14 +144,14 @@ async function sessionFrameSize(): Promise<Size | undefined> {
 
 /** Every titled entry on the Settings home page, cards included. */
 async function settingsTitles(): Promise<Row[]> {
-  const found = parseResult(
-    await callTool("ui_find_element", { resourceId: "android:id/title" })
-  ) as FoundElements
+  const found = await readScreen("ui_find_element", {
+    resourceId: "android:id/title",
+  }) as FoundElements
   return found.elements.filter((element) => element.text.length > 0)
 }
 
 async function settingsCardAreas(): Promise<Rect[]> {
-  const xml = String(parseResult(await callTool("ui_dump", { format: "xml" })))
+  const xml = String(await readScreen("ui_dump", { format: "xml" }))
   return [...xml.matchAll(SETTINGS_CARD_AREA)].map((match) => {
     const [left, top, right, bottom] = match.slice(1).map(Number)
     return { left, top, right, bottom }
@@ -275,7 +282,7 @@ async function expectTapOpensRow(): Promise<void> {
       continue
     }
 
-    const title = parseResult(await callTool("ui_find_element", { text: row.text })) as FoundElements
+    const title = await readScreen("ui_find_element", { text: row.text }) as FoundElements
     expect(title.count, `tap on ${target} opened ${opened}, which does not show that title`)
       .toBeGreaterThan(0)
     return
