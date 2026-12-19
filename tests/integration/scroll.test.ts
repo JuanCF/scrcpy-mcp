@@ -12,9 +12,17 @@ import {
 // content below (the list moves up) and negative dy the content above, through
 // a session and through the ADB fallback alike. Both paths used to scroll the
 // opposite way, and `scroll` reports success either way, so each case reads
-// where the Settings rows sit before and after.
+// where the rows of a list sit before and after.
+//
+// The list is Settings' "All apps" page, not its home page. Android 11 puts a
+// suggestion card above the home page's rows once the device is a few days old,
+// so what is on screen there depends on the age of CI's cached emulator. This
+// list is also long enough to show a scroll that goes too far: one that moves
+// more than a screen leaves no row to compare.
 
-const SETTINGS_PACKAGE = "com.android.settings"
+// NEW_TASK | CLEAR_TASK: start at the top of the list, whatever page was open.
+const OPEN_APP_LIST =
+  "am start -W -f 0x10008000 -a android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
 const LIST_SETTLE_MS = 15000
 // Well under what one wheel step or one fallback swipe moves the list.
 const MIN_SHIFT_PX = 30
@@ -67,18 +75,32 @@ async function titleRows(): Promise<Row[]> {
   return found.elements.filter((row) => row.text.length > 0 && onScreen(row))
 }
 
+async function openAppList(): Promise<void> {
+  const result = await callTool("shell_exec", { command: OPEN_APP_LIST })
+  expect(result.isError, `shell_exec failed: ${JSON.stringify(result.content)}`).toBeFalsy()
+  const { output, exitCode } = result.structuredContent as {
+    output: string
+    exitCode: number | null
+  }
+  expect(exitCode, `could not open the app list: ${output}`).toBe(0)
+  expect(output, "could not open the app list").not.toMatch(/^Error/m)
+}
+
 /**
- * Each Settings title's y, once two reads in a row agree: the list keeps moving
- * for a moment after a scroll (a fling), and cards can push it down on launch.
+ * Each row title's y, once two reads in a row agree: the list fills in after the
+ * page opens and keeps moving for a moment after a scroll (a fling). Two apps
+ * can share a name, and those rows cannot be told apart, so they are left out.
  */
 async function settledRows(): Promise<Map<string, number>> {
   let previous = ""
-  return waitFor("the Settings list to stop moving", LIST_SETTLE_MS, async () => {
+  return waitFor("the app list to stop moving", LIST_SETTLE_MS, async () => {
     const rows = await titleRows()
     const key = rows.map((row) => `${row.text}@${row.tapY}`).join("|")
     const settled = rows.length > 0 && key === previous
     previous = key
-    return settled ? new Map(rows.map((row) => [row.text, row.tapY])) : undefined
+    if (!settled) return undefined
+    const unique = rows.filter((row) => rows.filter(({ text }) => text === row.text).length === 1)
+    return new Map(unique.map((row) => [row.text, row.tapY]))
   })
 }
 
@@ -87,7 +109,7 @@ function shift(before: Map<string, number>, after: Map<string, number>): number 
   const moves = [...before]
     .filter(([text]) => after.has(text))
     .map(([text, y]) => after.get(text)! - y)
-  if (moves.length === 0) throw new Error("no Settings row stayed on screen across the scroll")
+  if (moves.length === 0) throw new Error("no row stayed on screen across the scroll")
   return moves.reduce((sum, move) => sum + move, 0) / moves.length
 }
 
@@ -114,7 +136,7 @@ describe("Scroll direction", () => {
   }, 30000)
 
   /**
-   * From the top of Settings: dy=1 moves the rows up, then dy=-1 brings them
+   * From the top of the list: dy=1 moves the rows up, then dy=-1 brings them
    * back down. `source` pins the path: a session whose send fails falls back
    * to ADB, which would otherwise pass the session case too.
    */
@@ -126,7 +148,7 @@ describe("Scroll direction", () => {
       expect(result.source, `scroll dy=${dy} went through the wrong path`).toBe(source)
     }
 
-    await callTool("app_start", { packageName: `+${SETTINGS_PACKAGE}` })
+    await openAppList()
     const atTop = await settledRows()
 
     await scroll(1)

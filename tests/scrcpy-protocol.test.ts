@@ -171,43 +171,43 @@ describe("serializeInjectTouchEvent", () => {
 
 describe("serializeInjectScrollEvent", () => {
   it("produces a 21-byte buffer", () => {
-    expect(serializeInjectScrollEvent(540, 1200, 1080, 2400, 0, 3).length).toBe(21)
+    expect(serializeInjectScrollEvent(540, 1200, 1080, 2400, 0, 3, 16).length).toBe(21)
   })
 
   it("sets message type byte to INJECT_SCROLL_EVENT (3)", () => {
-    expect(serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0).readUInt8(0)).toBe(MSG_INJECT_SCROLL)
+    expect(serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0, 16).readUInt8(0)).toBe(MSG_INJECT_SCROLL)
   })
 
   it("encodes x at bytes 1-4 and y at bytes 5-8", () => {
-    const buf = serializeInjectScrollEvent(540, 1200, 1080, 2400, 0, 0)
+    const buf = serializeInjectScrollEvent(540, 1200, 1080, 2400, 0, 0, 16)
     expect(buf.readInt32BE(1)).toBe(540)
     expect(buf.readInt32BE(5)).toBe(1200)
   })
 
   it("encodes screenWidth at bytes 9-10 and screenHeight at bytes 11-12", () => {
-    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0)
+    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0, 16)
     expect(buf.readUInt16BE(9)).toBe(1080)
     expect(buf.readUInt16BE(11)).toBe(2400)
   })
 
   it("encodes zero scroll as 0 in both axes", () => {
-    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0)
+    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0, 16)
     expect(buf.readInt16BE(13)).toBe(0) // hScroll
     expect(buf.readInt16BE(15)).toBe(0) // vScroll
   })
 
-  it("encodes a full upward wheel step (vScroll=16, Android's positive AXIS_VSCROLL) as i16 max", () => {
-    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 16)
+  it("encodes the most notches up (Android's positive AXIS_VSCROLL) as i16 max", () => {
+    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 16, 16)
     expect(buf.readInt16BE(15)).toBe(0x7fff)
   })
 
-  it("encodes a full downward wheel step (vScroll=-16) as i16 min", () => {
-    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, -16)
+  it("encodes the most notches down as i16 min", () => {
+    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, -16, 16)
     expect(buf.readInt16BE(15)).toBe(-0x8000)
   })
 
   it("encodes buttons as uint32BE at bytes 17-20", () => {
-    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0, 1)
+    const buf = serializeInjectScrollEvent(0, 0, 1080, 2400, 0, 0, 16, 1)
     expect(buf.readUInt32BE(17)).toBe(1)
   })
 })

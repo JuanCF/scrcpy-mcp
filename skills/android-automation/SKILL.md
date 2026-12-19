@@ -67,7 +67,7 @@ Within a field, `MOVE_HOME`/`MOVE_END` jump to its start or end and `DELETE`/`FO
 
 ## Scrolling
 
-`scroll` sends one mouse-wheel notch (`dy` from -1 to 1): in a standard list such as Settings that moves about a quarter of the screen, so a few calls page through it. Some apps' feeds react much less to the wheel; if a `scroll` leaves the content where it was, use `swipe`:
+`scroll` counts mouse-wheel notches: `dy: 1` is one notch down and `dy: 5` is five. How far a notch goes depends on the page: in Settings on a Galaxy A04e, about a quarter of the screen on the home page but under a tenth in the app list. Start with 1, and keep each step shorter than the screen so nothing is skipped. Some apps' feeds react much less to the wheel; if a `scroll` leaves the content where it was, use `swipe`:
 
 ```
 swipe({ x1: 720, y1: 1800, x2: 720, y2: 800, duration: 400 })   // reveals content below

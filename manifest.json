@@ -154,7 +154,7 @@
     },
     {
       "name": "scroll",
-      "description": "Scroll at the specified position. dx and dy are scroll amounts (-1 to 1 range approximated for ADB)."
+      "description": "Scroll at the specified position. dx and dy count mouse-wheel notches."
     },
     {
       "name": "shell_exec",

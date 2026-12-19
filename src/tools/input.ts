@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { execAdbShell, resolveSerial, getDeviceProperty, shellQuote } from "../utils/adb.js"
 import {
+  detectScrcpyVersion,
   getSession,
   hasActiveSession,
   sendControlMessage,
@@ -9,6 +10,7 @@ import {
   serializeInjectText,
   serializeInjectTouchEvent,
   serializeInjectScrollEvent,
+  scrollRange,
 } from "../utils/scrcpy.js"
 import { ACTION_DOWN, ACTION_UP, ACTION_MOVE } from "../utils/constants.js"
 
@@ -181,13 +183,13 @@ async function longPressViaScrcpy(
 }
 
 /**
- * The wheel amounts for a scroll of dx, dy (positive dx scrolls right, positive
+ * The wheel notches for a scroll of dx, dy (positive dx scrolls right, positive
  * dy scrolls down). Android's AXIS_HSCROLL is positive to the right, but its
  * AXIS_VSCROLL is positive for a wheel turned away from the user, which scrolls
- * up, so dy is negated. Scaled to the ±16 range serializeInjectScrollEvent takes.
+ * up, so dy is negated.
  */
 export function scrollWheelAmounts(dx: number, dy: number): { hScroll: number; vScroll: number } {
-  return { hScroll: dx * 16, vScroll: dy === 0 ? 0 : -dy * 16 }
+  return { hScroll: dx, vScroll: dy === 0 ? 0 : -dy }
 }
 
 /**
@@ -216,8 +218,12 @@ async function scrollViaScrcpy(
 ): Promise<void> {
   const { x: fx, y: fy, width, height } = nativeToFrame(serial, x, y)
   const { hScroll, vScroll } = scrollWheelAmounts(dx, dy)
+  const range = scrollRange(detectScrcpyVersion())
 
-  sendControlMessage(serial, serializeInjectScrollEvent(fx, fy, width, height, hScroll, vScroll))
+  sendControlMessage(
+    serial,
+    serializeInjectScrollEvent(fx, fy, width, height, hScroll, vScroll, range)
+  )
 }
 
 async function keyEventViaScrcpy(serial: string, keycode: number): Promise<void> {
@@ -529,7 +535,7 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "scroll",
     {
-      description: "Scroll at the specified position, like a mouse wheel: positive dy reveals the content below, negative dy the content above. dx and dy are scroll amounts in the -1 to 1 range (one wheel notch each way); without a session they become a short ADB swipe.",
+      description: "Scroll at the specified position, like a mouse wheel: positive dy reveals the content below, negative dy the content above. dx and dy count wheel notches: 1 is one notch, which moves a list by under a tenth to about a quarter of the screen depending on the page, and 5 is five. A session sends at most 16 at once (1 with scrcpy older than 3.3.1); without a session they become an ADB swipe of 100 px per notch.",
       inputSchema: {
         x: z.number().int().nonnegative().describe("X coordinate to scroll at"),
         y: z.number().int().nonnegative().describe("Y coordinate to scroll at"),

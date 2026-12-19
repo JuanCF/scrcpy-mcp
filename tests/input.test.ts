@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { inputTextCommand, resolveKeycode, scrollWheelAmounts, scrollSwipeEnd } from "../src/tools/input.js"
-import { serializeInjectScrollEvent } from "../src/utils/scrcpy.js"
+import { scrollRange, serializeInjectScrollEvent } from "../src/utils/scrcpy.js"
 
 // The scroll tool documents positive dy as "down" (reveal the content below)
 // and positive dx as "right". Both paths used to scroll the other way
@@ -10,22 +10,46 @@ import { serializeInjectScrollEvent } from "../src/utils/scrcpy.js"
 
 describe("scrollWheelAmounts", () => {
   it("turns a downward scroll into a negative vertical wheel step", () => {
-    expect(scrollWheelAmounts(0, 1)).toEqual({ hScroll: 0, vScroll: -16 })
+    expect(scrollWheelAmounts(0, 1)).toEqual({ hScroll: 0, vScroll: -1 })
   })
 
   it("turns an upward scroll into a positive vertical wheel step", () => {
-    expect(scrollWheelAmounts(0, -1)).toEqual({ hScroll: 0, vScroll: 16 })
+    expect(scrollWheelAmounts(0, -1)).toEqual({ hScroll: 0, vScroll: 1 })
   })
 
   it("keeps the horizontal sign: AXIS_HSCROLL is positive to the right", () => {
-    expect(scrollWheelAmounts(1, 0)).toEqual({ hScroll: 16, vScroll: 0 })
-    expect(scrollWheelAmounts(-0.5, 0)).toEqual({ hScroll: -8, vScroll: 0 })
+    expect(scrollWheelAmounts(1, 0)).toEqual({ hScroll: 1, vScroll: 0 })
+    expect(scrollWheelAmounts(-0.5, 0)).toEqual({ hScroll: -0.5, vScroll: 0 })
   })
 
-  it("reaches the device as AXIS_VSCROLL -1.0 for a full downward step", () => {
-    const { hScroll, vScroll } = scrollWheelAmounts(0, 1)
-    const buf = serializeInjectScrollEvent(0, 0, 720, 1600, hScroll, vScroll)
-    expect(buf.readInt16BE(15)).toBe(-0x8000)
+  // What ControlMessageReader does with the value: since 3.3.1 it multiplies it
+  // by 16, and before that it did not. dy=1 used to be sent as the largest value
+  // either way, which the newer servers turned into 16 notches.
+  function axisOnDevice(version: string, dx: number, dy: number): { h: number; v: number } {
+    const { hScroll, vScroll } = scrollWheelAmounts(dx, dy)
+    const buf = serializeInjectScrollEvent(0, 0, 720, 1600, hScroll, vScroll, scrollRange(version))
+    const scale = ["3.3.1", "3.3.4", "4.0", "4.1", "5.1"].includes(version) ? 16 : 1
+    const read = (at: number): number => {
+      const value = buf.readInt16BE(at)
+      return (value === 0x7fff ? 1 : value / 0x8000) * scale
+    }
+    return { h: read(13), v: read(15) }
+  }
+
+  it.each(["2.7", "3.2", "3.3", "3.3.1", "3.3.4", "4.0", "4.1", "5.1"])(
+    "reaches a %s server as exactly one notch for a step of 1",
+    (version) => {
+      expect(axisOnDevice(version, 0, 1)).toEqual({ h: 0, v: -1 })
+      expect(axisOnDevice(version, 0, -1)).toEqual({ h: 0, v: 1 })
+      expect(axisOnDevice(version, 1, 0)).toEqual({ h: 1, v: 0 })
+      expect(axisOnDevice(version, -0.5, 0)).toEqual({ h: -0.5, v: 0 })
+    }
+  )
+
+  it("sends several notches at once, up to what the server can carry", () => {
+    expect(axisOnDevice("3.3.4", 0, 5).v).toBe(-5)
+    expect(axisOnDevice("3.3.4", 0, 500).v).toBe(-16)
+    expect(axisOnDevice("3.3", 0, 5).v).toBe(-1)
   })
 })
 

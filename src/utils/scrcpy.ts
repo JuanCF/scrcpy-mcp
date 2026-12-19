@@ -127,6 +127,17 @@ export function serializeInjectTouchEvent(
   return buffer
 }
 
+/**
+ * The most wheel notches a scroll message can carry each way, which is also what
+ * its amounts are divided by on the wire. Servers from 3.3.1 on multiply the
+ * value they read by 16; earlier ones take it as it is. Sending one kind of
+ * server the other's scale makes one notch arrive as 16, or as a sixteenth.
+ */
+export function scrollRange(version: string): number {
+  return isVersionAtLeast(version, 3, 3, 1) ? 16 : 1
+}
+
+/** hScroll and vScroll are in wheel notches; `range` is the server's scrollRange(). */
 export function serializeInjectScrollEvent(
   x: number,
   y: number,
@@ -134,6 +145,7 @@ export function serializeInjectScrollEvent(
   screenHeight: number,
   hScroll: number,
   vScroll: number,
+  range: number,
   buttons = 0
 ): Buffer {
   const buffer = Buffer.alloc(21)
@@ -142,8 +154,8 @@ export function serializeInjectScrollEvent(
   buffer.writeInt32BE(y, 5)
   buffer.writeUInt16BE(screenWidth, 9)
   buffer.writeUInt16BE(screenHeight, 11)
-  const hNorm = Math.max(-1, Math.min(hScroll / 16, 1))
-  const vNorm = Math.max(-1, Math.min(vScroll / 16, 1))
+  const hNorm = Math.max(-1, Math.min(hScroll / range, 1))
+  const vNorm = Math.max(-1, Math.min(vScroll / range, 1))
   buffer.writeInt16BE(floatToI16FP(hNorm), 13)
   buffer.writeInt16BE(floatToI16FP(vNorm), 15)
   buffer.writeUInt32BE(buttons, 17)
