@@ -205,10 +205,7 @@ async function setClipboardViaAdb(serial: string, text: string): Promise<AdbClip
       "-s", serial, "shell",
       `echo "${base64Text}" | base64 -d | xargs -0 am broadcast -a clipper.set -e text`,
     ])
-    const confirmed = stdout.split("\n").some((line) =>
-      line.startsWith("Broadcast completed: result=-1")
-    )
-    if (confirmed) return { success: true }
+    if (/^Broadcast completed: result=-1\b/m.test(stdout)) return { success: true }
 
     const errorOutput = stderr.trim()
     return {

@@ -45,7 +45,7 @@ The command is run with `execAdb()`, which also returns stderr. It worked only i
 - *Removing this command, since stock Android lacks it*: a vendor build may have it, and trying it costs one call.
 
 ### The broadcast must report `result=-1`
-The output must have a line that starts with `Broadcast completed: result=-1`. Nothing else counts as a success, including output with no such line. Checking stdout also covers Android 6 and older, where adb does not return the exit status or keep stderr separate.
+The output must have a line that starts with `Broadcast completed: result=-1`, with the whole code matched so that `result=-10` does not pass. Nothing else counts as a success, including output with no such line. Checking stdout also covers Android 6 and older, where adb does not return the exit status or keep stderr separate.
 
 - *Checking that Clipper is installed*: it receives the broadcast only while it is running, so being installed is not enough.
 

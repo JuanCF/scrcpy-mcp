@@ -110,6 +110,15 @@ describe("clipboard_set ADB fallback", () => {
     expect(result.isError).toBe(true)
   })
 
+  it("does not take another result code that starts with -1 for a confirmation", async () => {
+    adb.getDeviceProperty.mockResolvedValue("28")
+    mockCommandOutput("Broadcast completed: result=-10\n")
+
+    const result = await clipboardSet({ text })
+
+    expect(result.isError).toBe(true)
+  })
+
   it("reports a missing clipboard shell command after scrcpy fails", async () => {
     scrcpy.hasActiveSession.mockReturnValue(true)
     scrcpy.setClipboardViaScrcpy.mockRejectedValueOnce(new Error("control socket closed"))
