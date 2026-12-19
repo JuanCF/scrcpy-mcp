@@ -50,12 +50,41 @@ function mjpegPart(frame: Buffer): Buffer {
   return Buffer.concat([header, frame, Buffer.from("\r\n")])
 }
 
+/**
+ * Whether a Host header names the loopback interface. The server binds to
+ * 127.0.0.1, but a browser doing DNS rebinding can send a request to it with
+ * a non-loopback Host; checking the hostname (ignoring any port, for SSH
+ * tunnels) blocks that.
+ */
+export function isAllowedMjpegHost(header: string | undefined): boolean {
+  if (!header) return false
+  let host = header.trim().toLowerCase()
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]")
+    if (end === -1) return false
+    const suffix = host.slice(end + 1)
+    if (suffix && !/^:\d+$/.test(suffix)) return false
+    return host.slice(0, end + 1) === "[::1]"
+  }
+  const colon = host.indexOf(":")
+  if (colon !== -1) {
+    if (host.indexOf(":", colon + 1) !== -1 || !/^\d+$/.test(host.slice(colon + 1))) return false
+    host = host.slice(0, colon)
+  }
+  return host === "127.0.0.1" || host === "localhost"
+}
+
 export async function startMjpegServer(serial: string, port: number): Promise<string> {
   if (servers.has(serial)) stopMjpegServer(serial)
 
   const clients = new Set<http.ServerResponse>()
 
-  const server = http.createServer((_req, res) => {
+  const server = http.createServer((req, res) => {
+    if (!isAllowedMjpegHost(req.headers.host)) {
+      res.writeHead(403, { "Content-Type": "text/plain" })
+      res.end("Forbidden")
+      return
+    }
     res.writeHead(200, {
       "Content-Type": `multipart/x-mixed-replace; boundary=${BOUNDARY}`,
       "Cache-Control": "no-cache",

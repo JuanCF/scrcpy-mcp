@@ -109,7 +109,9 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
     '  *"pgrep -f"*) exit 0;;',
     'esac; fi',
     'for last; do :; done',
+    'eval "set -- $last"; last="$1"',
     'case "$last" in',
+    '  /sdcard/my) echo "remote path split into $# arguments" >&2; exit 1;;',
     '  /missing/*) echo "Unable to open \'$last\': No such file or directory" >&2; exit 1;;',
     '  /limit/*) sleep 1.5; exit 0;;',
     '  /dies/*) sleep 1.5; echo "Encoder error" >&2; exit 1;;',
@@ -156,6 +158,16 @@ describe.skipIf(process.platform === "win32")("screen_record_start", () => {
     expect(result.content[0].text).toContain("Recording started on device FAKE2")
 
     const stopped = await stopHandler({ serial: "FAKE2" })
+    expect(stopped.content[0].text).toContain("Recording stopped")
+  })
+
+  it("passes a remotePath containing spaces to screenrecord as one shell argument", async () => {
+    const result = await handler({ serial: "FAKE2B", remotePath: "/sdcard/my demo.mp4" })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent?.success).toBe(true)
+    expect(result.content[0].text).toContain("Recording started on device FAKE2B")
+
+    const stopped = await stopHandler({ serial: "FAKE2B" })
     expect(stopped.content[0].text).toContain("Recording stopped")
   })
 

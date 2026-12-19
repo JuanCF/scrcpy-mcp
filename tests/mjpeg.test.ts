@@ -10,7 +10,36 @@ vi.mock("../src/utils/scrcpy.js", () => ({
   onFrameSizeChange: () => () => {},
 }))
 
-const { parseViewerWindows, startMjpegServer, stopMjpegServer } = await import("../src/utils/mjpeg.js")
+const {
+  isAllowedMjpegHost, parseViewerWindows, startMjpegServer, stopMjpegServer,
+} = await import("../src/utils/mjpeg.js")
+
+describe("isAllowedMjpegHost", () => {
+  it("accepts loopback hostnames with or without a port", () => {
+    for (const host of ["127.0.0.1", "127.0.0.1:8080", "localhost", "LOCALHOST:54321", "[::1]", "[::1]:9000"]) {
+      expect(isAllowedMjpegHost(host)).toBe(true)
+    }
+  })
+
+  it("rejects other hosts, malformed values, and a missing Host header", () => {
+    for (const host of [
+      undefined,
+      "",
+      "evil.example",
+      "evil.example:8080",
+      "127.0.0.1.evil.example",
+      "localhost.evil.example:80",
+      "127.0.0.1:",
+      "127.0.0.1:http",
+      "localhost:80:90",
+      "::1",
+      "[::1]:",
+      "[::2]:80",
+    ]) {
+      expect(isAllowedMjpegHost(host)).toBe(false)
+    }
+  })
+})
 
 describe("parseViewerWindows", () => {
   // A line of `xwininfo -root -tree` with ffplay launched at -left 300 -top 200
@@ -88,5 +117,30 @@ describe("MJPEG server", () => {
     const later = await firstFrame(url)
     expect(later.type).toContain("multipart/x-mixed-replace")
     expect(later.body.toString("latin1")).toContain(`Content-Length: ${FRAME.length}`)
+  })
+
+  function statusFor(url: string, host: string): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const request = http.request(url, { headers: { Host: host } }, (res) => {
+        const status = res.statusCode ?? 0
+        res.destroy()
+        request.destroy()
+        resolve(status)
+      })
+      request.on("error", (err) => {
+        if ((err as NodeJS.ErrnoException).code !== "ECONNRESET") reject(err)
+      })
+      request.end()
+    })
+  }
+
+  it("refuses requests whose Host header is not loopback", async () => {
+    const port = 47000 + Math.floor(Math.random() * 2000)
+    const url = await startMjpegServer(serial, port)
+
+    expect(await statusFor(url, "evil.example")).toBe(403)
+    expect(await statusFor(url, `evil.example:${port}`)).toBe(403)
+    expect(await statusFor(url, "localhost")).toBe(200)
+    expect(await statusFor(url, `127.0.0.1:${port}`)).toBe(200)
   })
 })
