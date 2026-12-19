@@ -10,7 +10,7 @@ description: How to drive an Android device reliably with the scrcpy-mcp tools (
 Call `start_session` before a task of more than a step or two. With a session, screenshots and input go through scrcpy and are much faster than ADB, and some tools only work fully with one:
 
 - `input_text` types accented letters and apostrophes only with a session (see Typing text)
-- `clipboard_set` with `paste: true` (without a session the clipboard is set but nothing is pasted); `clipboard_get` is also more likely to succeed
+- `clipboard_set` with `paste: true` needs a session, as does `clipboard_set` itself on stock Android 10 and later; an error from `clipboard_set` means the text was not set. `clipboard_get` is also more likely to succeed with a session
 - `rotate_device`, `expand_notifications`, `expand_settings`, `collapse_panels`
 
 The device allows one screen encoder at a time. `start_video_stream` reuses the session (starting one if needed) and serves it as MJPEG; never start a second scrcpy client or viewer against the same device. Call `stop_session` when done.

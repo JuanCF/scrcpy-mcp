@@ -168,7 +168,18 @@ async function getClipboardViaAdb(serial: string): Promise<AdbClipboardRead> {
   }
 }
 
-async function setClipboardViaAdb(serial: string, text: string): Promise<boolean> {
+type AdbClipboardWrite =
+  | { success: true }
+  | { success: false; reason: string }
+
+function adbFailureReason(error: unknown): string {
+  // Only stderr is safe to return: the error message repeats the command line,
+  // which contains the clipboard text encoded as base64.
+  const { cause } = error as { cause?: { stderr?: string } }
+  return cause?.stderr?.trim() || "ADB command failed without an error message"
+}
+
+async function setClipboardViaAdb(serial: string, text: string): Promise<AdbClipboardWrite> {
   try {
     const sdkStr = await getDeviceProperty(serial, "ro.build.version.sdk")
     const sdkLevel = parseInt(sdkStr, 10)
@@ -177,19 +188,36 @@ async function setClipboardViaAdb(serial: string, text: string): Promise<boolean
     const base64Text = Buffer.from(text).toString("base64")
 
     if (!isNaN(sdkLevel) && sdkLevel >= 29) {
-      // Decode base64 and pipe to clipboard command - avoids shell interpolation
-      await execAdbShell(serial, `echo "${base64Text}" | base64 -d | cmd clipboard set`)
-      return true
+      // A missing shell command prints to stderr but exits 0, so the device's
+      // answer, rather than the exit status alone, determines success.
+      const { stderr } = await execAdb([
+        "-s", serial, "shell", `echo "${base64Text}" | base64 -d | cmd clipboard set`,
+      ])
+      const errorOutput = stderr.trim()
+      return errorOutput
+        ? { success: false, reason: errorOutput }
+        : { success: true }
     }
 
-    // Fallback to broadcast for older Android versions
-    await execAdbShell(
-      serial,
-      `echo "${base64Text}" | base64 -d | xargs -0 am broadcast -a clipper.set -e text`
+    // Clipper sets RESULT_OK (-1) after handling the broadcast. Any other
+    // output, including result=0, means that no app confirmed the write.
+    const { stdout, stderr } = await execAdb([
+      "-s", serial, "shell",
+      `echo "${base64Text}" | base64 -d | xargs -0 am broadcast -a clipper.set -e text`,
+    ])
+    const confirmed = stdout.split("\n").some((line) =>
+      line.startsWith("Broadcast completed: result=-1")
     )
-    return true
-  } catch {
-    return false
+    if (confirmed) return { success: true }
+
+    const errorOutput = stderr.trim()
+    return {
+      success: false,
+      reason: errorOutput ||
+        "No app handled the clipboard broadcast (expected Broadcast completed: result=-1).",
+    }
+  } catch (error) {
+    return { success: false, reason: adbFailureReason(error) }
   }
 }
 
@@ -299,7 +327,7 @@ export function registerClipboardTools(server: McpServer): void {
   server.registerTool(
     "clipboard_set",
     {
-      description: "Set the clipboard content on the device. Uses scrcpy SET_CLIPBOARD when a session is active (with optional paste flag), falls back to ADB clipboard commands.",
+      description: "Set the clipboard content on the device. Uses scrcpy SET_CLIPBOARD when a session is active (with optional paste flag), falls back to ADB clipboard commands. Stock Android 10 and later needs an active session because its clipboard service has no ADB shell command.",
       inputSchema: {
         text: z.string().describe("Text to set in the clipboard"),
         paste: z.boolean().optional().default(false).describe("Also simulate paste action (scrcpy only)"),
@@ -342,8 +370,8 @@ export function registerClipboardTools(server: McpServer): void {
           }
         }
 
-        const success = await setClipboardViaAdb(s, text)
-        if (success) {
+        const adb = await setClipboardViaAdb(s, text)
+        if (adb.success) {
           const pasteNote = paste
             ? " Note: Paste action not performed (requires active scrcpy session)."
             : ""
@@ -358,13 +386,12 @@ export function registerClipboardTools(server: McpServer): void {
           }
         }
 
+        const message = `Could not set clipboard content: ${adb.reason}\nStart a scrcpy session with start_session and try again.`
+        console.error(`[clipboard_set] ${message}`)
         return {
           content: [{
             type: "text",
-            text: JSON.stringify({
-              error: true,
-              message: "Could not set clipboard content. On Android 10+, start a scrcpy session for reliable clipboard access.",
-            }),
+            text: JSON.stringify({ error: true, message }),
           }],
           isError: true as const,
         }
