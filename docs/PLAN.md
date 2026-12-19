@@ -100,7 +100,7 @@ The scrcpy control protocol natively provides these capabilities (no ADB shell n
 | **Key injection** (home, back, enter, etc.) | `INJECT_KEYCODE` (type 0) | ~5-10ms |
 | **Text input** | `INJECT_TEXT` (type 1) | ~5ms total |
 | **Scroll** | `INJECT_SCROLL_EVENT` (type 3) | ~5-10ms |
-| **Screen on/off** | `SET_DISPLAY_POWER` (type 10) | ~5ms |
+| **Screen on/off** | `SET_DISPLAY_POWER` (type 10); screen on also sends `INJECT_KEYCODE` (`WAKEUP`) | ~5ms |
 | **Back or screen on** | `BACK_OR_SCREEN_ON` (type 4) | ~5ms |
 | **Clipboard get** | `GET_CLIPBOARD` (type 8) | ~10ms |
 | **Clipboard set** | `SET_CLIPBOARD` (type 9) | ~5ms |
@@ -350,7 +350,7 @@ These tools manage the scrcpy connection to the device. When a session is active
 |-----------|-----------|---------|-----|-------------|
 | `device_list` | — | Text (JSON array) | ADB | List all connected devices with serial, state, model |
 | `device_info` | `serial?` | Text (JSON) | ADB | Detailed device info: model, Android version, screen size, SDK level, battery |
-| `screen_on` | `serial?` | Text | **scrcpy** `SET_DISPLAY_POWER` / ADB | Wake the screen |
+| `screen_on` | `serial?` | Text | **scrcpy** `SET_DISPLAY_POWER` + `INJECT_KEYCODE` (`WAKEUP`) / ADB | Wake the screen |
 | `screen_off` | `serial?` | Text | **scrcpy** `SET_DISPLAY_POWER` / ADB | Turn screen off (keep mirroring) |
 | `rotate_device` | `serial?` | Text | **scrcpy** `ROTATE_DEVICE` | Rotate the device screen |
 | `expand_notifications` | `serial?` | Text | **scrcpy** `EXPAND_NOTIFICATION_PANEL` | Pull down the notification panel |

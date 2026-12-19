@@ -16,6 +16,8 @@ import {
   SCRCPY_LAUNCHER_PATH_LOCAL,
   SCRCPY_LAUNCHER_CLASS,
   SCRCPY_LAUNCHER_ARGS_ENV,
+  ACTION_DOWN,
+  ACTION_UP,
   CONTROL_MSG_TYPE_INJECT_KEYCODE,
   CONTROL_MSG_TYPE_INJECT_TEXT,
   CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT,
@@ -481,6 +483,12 @@ export async function startAppViaScrcpy(
 
   const msg = serializeStartApp(packageName)
   sendControlMessage(serial, msg)
+}
+
+export async function keyEventViaScrcpy(serial: string, keycode: number): Promise<void> {
+  sendControlMessage(serial, serializeInjectKeycode(ACTION_DOWN, keycode))
+  await new Promise<void>((resolve) => setTimeout(resolve, 10))
+  sendControlMessage(serial, serializeInjectKeycode(ACTION_UP, keycode))
 }
 
 export type AudioSourceName =

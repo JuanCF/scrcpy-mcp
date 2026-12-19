@@ -5,8 +5,8 @@ import {
   detectScrcpyVersion,
   getSession,
   hasActiveSession,
+  keyEventViaScrcpy,
   sendControlMessage,
-  serializeInjectKeycode,
   serializeInjectText,
   serializeInjectTouchEvent,
   serializeInjectScrollEvent,
@@ -224,12 +224,6 @@ async function scrollViaScrcpy(
     serial,
     serializeInjectScrollEvent(fx, fy, width, height, hScroll, vScroll, range)
   )
-}
-
-async function keyEventViaScrcpy(serial: string, keycode: number): Promise<void> {
-  sendControlMessage(serial, serializeInjectKeycode(ACTION_DOWN, keycode))
-  await sleep(10)
-  sendControlMessage(serial, serializeInjectKeycode(ACTION_UP, keycode))
 }
 
 async function inputTextViaScrcpy(serial: string, text: string): Promise<void> {
