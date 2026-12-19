@@ -241,7 +241,7 @@ export function registerVisionTools(server: McpServer) {
       if (duration !== undefined) {
         args.push("--time-limit", String(duration));
       }
-      args.push(remotePath);
+      args.push(shellQuote(remotePath));
 
       const proc = spawn(ADB_PATH, args)
       // Registered at once, before anything is awaited: while it is still
