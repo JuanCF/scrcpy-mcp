@@ -124,6 +124,7 @@ const SCREEN_READ_RETRY_MS = 500
  * be read. uiautomator fails now and then while the screen changes, such as
  * right after a rotation or an app launch, and the tools report that as an
  * error. Any other error, or one that lasts, fails the test with its message.
+ * Hands back the structured result.
  */
 export async function readScreen(
   tool: "ui_dump" | "ui_find_element",
@@ -132,10 +133,9 @@ export async function readScreen(
   const deadline = Date.now() + SCREEN_READ_TIMEOUT_MS
   for (;;) {
     const result = await callTool(tool, args)
-    const parsed = parseResult(result)
-    if (!result.isError) return parsed
+    if (!result.isError) return result.structuredContent
 
-    const message = (parsed as { message?: string }).message ?? JSON.stringify(result.content)
+    const { message = JSON.stringify(result.content) } = parseResult(result) as { message?: string }
     if (!message.startsWith("Could not read the UI hierarchy") || Date.now() >= deadline) {
       throw new Error(`${tool} failed: ${message}`)
     }

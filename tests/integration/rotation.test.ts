@@ -87,9 +87,14 @@ async function shell(command: string): Promise<string> {
   return output.trim()
 }
 
+async function screenXml(): Promise<string> {
+  const { xml } = await readScreen("ui_dump", { format: "xml" }) as { xml: string }
+  return xml
+}
+
 /** The display's rotation in quarter turns, as uiautomator reports it. */
 async function displayRotation(): Promise<number> {
-  const xml = String(await readScreen("ui_dump", { format: "xml" }))
+  const xml = await screenXml()
   const match = xml.match(/<hierarchy[^>]*\brotation="(\d)"/)
   if (!match) throw new Error("ui_dump returned no hierarchy rotation")
   return parseInt(match[1], 10)
@@ -151,7 +156,7 @@ async function settingsTitles(): Promise<Row[]> {
 }
 
 async function settingsCardAreas(): Promise<Rect[]> {
-  const xml = String(await readScreen("ui_dump", { format: "xml" }))
+  const xml = await screenXml()
   return [...xml.matchAll(SETTINGS_CARD_AREA)].map((match) => {
     const [left, top, right, bottom] = match.slice(1).map(Number)
     return { left, top, right, bottom }
