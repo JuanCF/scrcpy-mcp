@@ -81,6 +81,7 @@ describe("screen_on", () => {
     const result = await screenOn({})
 
     expect(result.isError).not.toBe(true)
+    expect(result.structuredContent).toEqual({ success: true, message: expect.any(String) })
     expect(writes).toEqual([
       serializeSetDisplayPower(true),
       serializeInjectKeycode(ACTION_DOWN, KEYCODE_WAKEUP),
@@ -94,6 +95,7 @@ describe("screen_on", () => {
     const result = await screenOn({})
 
     expect(result.isError).not.toBe(true)
+    expect(result.structuredContent).toEqual({ success: true, message: expect.any(String) })
     expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, "input keyevent KEYCODE_WAKEUP")
   })
 
