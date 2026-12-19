@@ -665,7 +665,7 @@ Derived from [control_msg.h](https://github.com/Genymobile/scrcpy/blob/master/ap
 - `SC_POINTER_ID_GENERIC_FINGER` = `0xFFFFFFFFFFFFFFFE` (-2 as u64) — use for finger-style touches
 - `SC_POINTER_ID_VIRTUAL_FINGER` = `0xFFFFFFFFFFFFFFFD` (-3 as u64) — for pinch-to-zoom second finger
 - Touch pressure: `0xFFFF` = 1.0 (max), `0x0000` = 0.0 (release)
-- Scroll values: i16 encoded as float in range [-1.0, 1.0] where `0x7FFF` = 1.0, `0x8000` = -1.0
+- Scroll values: wheel notches divided by the server's range, then encoded as an i16 where `0x7FFF` = 1.0, `0x8000` = -1.0. The range is 16 from scrcpy 3.3.1 on and 1 before that
 
 **Device messages (received from server → client):**
 
