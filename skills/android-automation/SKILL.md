@@ -49,6 +49,8 @@ After `rotate_device`, coordinates follow the new orientation: dump again rather
 - **The on-screen keyboard is not in the dump.** Dismiss it with `key_event({ keycode: "BACK" })` or submit with `key_event({ keycode: "ENTER" })`; do not look for its keys.
 - Ids and class names from `ui_dump` work as they are in `ui_find_element`. On web pages and complex apps the dump is long; `ui_find_element` with a precise criterion is cheaper.
 
+An error from `ui_dump` or `ui_find_element` means the screen could not be read, not that the element is missing. Retry once the screen settles, do not run two dumps at once (including `ui_dump` and `ui_find_element` in parallel), or use `screenshot` to inspect the screen instead. Only a successful `ui_find_element` with `count: 0` means that nothing matched.
+
 ## Typing text
 
 Tap the field first so it has focus, then `input_text`. With a session, `input_text` types accented letters and punctuation as they are. Without one it falls back to `adb shell input text`, which **fails on non-ASCII characters** (`ñ`, `é`, `¿`...) and mangles apostrophes, so start a session before typing anything but plain ASCII.
