@@ -166,10 +166,34 @@ async function dumpUiXml(serial: string): Promise<string> {
   const tmpPath = `/sdcard/.ui_dump_${Date.now()}_${Math.random().toString(36).slice(2)}.xml`
   const raw = await execAdbShell(
     serial,
-    `uiautomator dump --compressed ${tmpPath} 2>/dev/null; cat ${tmpPath}; rm -f ${tmpPath}`
+    `uiautomator dump --compressed ${tmpPath} 2>&1; cat ${tmpPath} 2>/dev/null; rm -f ${tmpPath}`
   )
-  // Strip the trailing status line uiautomator appends (e.g. "UI hierchary dumped to: ...")
-  return raw.replace(/UI hier[^\n]*dumped to:[^\n]*/gi, "").trim()
+
+  const hierarchyStart = raw.search(/<hierarchy\b/)
+  const openingTag = hierarchyStart === -1
+    ? undefined
+    : raw.slice(hierarchyStart).match(/^<hierarchy\b[^>]*>/s)?.[0]
+  if (hierarchyStart !== -1 && openingTag) {
+    const declaration = raw.slice(0, hierarchyStart).match(/<\?xml[\s\S]*?\?>\s*$/)?.[0]
+    const start = declaration ? hierarchyStart - declaration.length : hierarchyStart
+    if (openingTag.endsWith("/>")) {
+      return raw.slice(start, hierarchyStart + openingTag.length).trim()
+    }
+    const closingTag = "</hierarchy>"
+    const end = raw.indexOf(closingTag, hierarchyStart + openingTag.length)
+    if (end !== -1) return raw.slice(start, end + closingTag.length).trim()
+  }
+
+  const [beforeXml, ...partialXml] = raw.split(/<\?xml|<hierarchy\b/)
+  const incomplete = partialXml.length > 0
+  const output = beforeXml.replace(/UI hier[^\n]*dumped to:[^\n]*/gi, "").trim()
+  const details = output || !incomplete ? `uiautomator output: ${output || "no output"}\n` : ""
+  throw new Error(
+    `Could not read the UI hierarchy${incomplete ? ": it was cut off before its end" : ""}.\n` +
+    details +
+    "The screen may be changing or another dump may be running; retry once the screen settles, " +
+    "do not run two dumps at once, or use screenshot instead."
+  )
 }
 
 export function registerUiTools(server: McpServer): void {
