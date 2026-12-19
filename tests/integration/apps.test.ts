@@ -30,10 +30,27 @@ async function waitForForegroundApp(
   }
 }
 
+/**
+ * Whether the device can list a package's activities. Where it cannot (before
+ * Android 7), app_start launches unchecked and cannot report a wrong package.
+ */
+async function canListActivities(): Promise<boolean> {
+  const result = await callTool("shell_exec", {
+    command: "cmd package query-activities --brief -a android.intent.action.MAIN " +
+      `-c android.intent.category.LAUNCHER ${SETTINGS_PACKAGE}`,
+  })
+  expect(result.isError, `activity query failed: ${JSON.stringify(result.content)}`).toBeFalsy()
+  const { output } = result.structuredContent as { output: string }
+  return output.includes(`${SETTINGS_PACKAGE}/`)
+}
+
 describe("App Tools Integration", () => {
+  let activitiesListed = false
+
   beforeAll(async () => {
     await connectClient()
     await callTool("screen_on")
+    activitiesListed = await canListActivities()
   }, 30000)
 
   afterAll(async () => {
@@ -106,7 +123,8 @@ describe("App Tools Integration", () => {
       expect(parsed.source).toBe("adb")
     }, 30000)
 
-    it("should report a misspelled package as an error when no session is active", async () => {
+    it("should report a misspelled package as an error when no session is active", async ({ skip }) => {
+      skip(!activitiesListed, "device cannot list a package's activities")
       await stopSessionOrFail()
 
       const result = await callTool("app_start", { packageName: MISSPELLED_PACKAGE })
@@ -151,7 +169,8 @@ describe("App Tools Integration", () => {
         expect(parsed.source).toBe("scrcpy")
       }, 30000)
 
-      it("should report a misspelled package as an error", async () => {
+      it("should report a misspelled package as an error", async ({ skip }) => {
+        skip(!activitiesListed, "device cannot list a package's activities")
         const result = await callTool("app_start", { packageName: MISSPELLED_PACKAGE })
         const parsed = parseResult(result) as { error?: boolean; message: string }
 
