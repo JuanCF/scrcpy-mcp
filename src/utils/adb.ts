@@ -193,19 +193,19 @@ export async function getScreenSize(
 ): Promise<{ width: number; height: number }> {
   const output = await execAdbShell(serial, "wm size");
 
-  const match = output.match(/Physical size:\s*(\d+)x(\d+)/);
-  if (match) {
-    return {
-      width: parseInt(match[1], 10),
-      height: parseInt(match[2], 10),
-    };
-  }
-
   const overrideMatch = output.match(/Override size:\s*(\d+)x(\d+)/);
   if (overrideMatch) {
     return {
       width: parseInt(overrideMatch[1], 10),
       height: parseInt(overrideMatch[2], 10),
+    };
+  }
+
+  const match = output.match(/Physical size:\s*(\d+)x(\d+)/);
+  if (match) {
+    return {
+      width: parseInt(match[1], 10),
+      height: parseInt(match[2], 10),
     };
   }
 
