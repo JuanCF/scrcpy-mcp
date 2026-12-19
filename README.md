@@ -298,7 +298,7 @@ All input tools use scrcpy (~5-10ms) when a session is active, otherwise fall ba
 | Tool | Description |
 |------|-------------|
 | `clipboard_get` | Get clipboard content. Uses scrcpy to bypass Android 10+ restrictions. |
-| `clipboard_set` | Set clipboard content. Pass `paste: true` to also paste immediately. |
+| `clipboard_set` | Set clipboard content. Pass `paste: true` to also paste immediately. Stock Android 10+ requires an active session. |
 
 ## Skills
 
@@ -372,7 +372,7 @@ The host's ffplay quit before playing anything; the error includes what ffplay p
 Audio capture needs Android 11+ (SDK 30). On older devices the session still works for video, input, and clipboard.
 
 **Clipboard doesn't work on Android 10+**
-ADB clipboard access is restricted on Android 10+. Start a scrcpy session — the scrcpy clipboard protocol bypasses this restriction.
+Stock Android 10 and later has no ADB clipboard shell command, so `clipboard_set` needs an active session; without one it returns an error and sets nothing. `clipboard_get` is restricted too: only the foreground app or the default keyboard may read the clipboard, so without a session it usually returns an error. Run `start_session` and try again — the scrcpy clipboard protocol bypasses these restrictions on most devices.
 
 **Multiple devices connected**
 Pass `serial` to each tool or set the `ANDROID_SERIAL` environment variable.

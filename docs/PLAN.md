@@ -1104,9 +1104,9 @@ This **bypasses Android 10+ clipboard restrictions** that block `adb shell` clip
 | Tool | ADB Command |
 |------|-------------|
 | `clipboard_get` | `adb shell cmd clipboard get` (Android 12+), fallback: `adb shell service call clipboard 2` |
-| `clipboard_set` | `adb shell cmd clipboard set "<text>"` (Android 10+), fallback: `adb shell am broadcast -a clipper.set -e text "<text>"` |
+| `clipboard_set` | `adb shell cmd clipboard set` (Android 10+, only on vendor builds that implement it; stock Android needs a session); on older versions `adb shell am broadcast -a clipper.set -e text` (requires `Broadcast completed: result=-1`) |
 
-> **Note:** ADB clipboard access is unreliable on Android 10+. The scrcpy path is strongly preferred — start a session for reliable clipboard operations.
+> **Note:** Stock Android 10+ has no clipboard ADB shell command, so `clipboard_set` needs an active scrcpy session there. `clipboard_get` is unreliable there without a session too, because only the foreground app or the default IME may read the clipboard. On older devices, an app must handle the Clipper broadcast and confirm it with `result=-1`.
 
 ---
 
