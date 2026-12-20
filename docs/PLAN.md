@@ -404,7 +404,7 @@ All input tools use **scrcpy's control protocol natively** when a session is act
 
 | Tool Name | Parameters | Returns | Via | Description |
 |-----------|-----------|---------|-----|-------------|
-| `app_start` | `packageName`, `forceStop?`, `serial?` | Text | **scrcpy** `START_APP` / ADB | Launch an app (scrcpy natively supports `+` prefix to force-stop before launch) |
+| `app_start` | `packageName`, `forceStop?`, `serial?` | Text | **scrcpy** `START_APP` (session, 3.0+) / ADB (otherwise) | Launch an app (scrcpy natively supports `+` prefix to force-stop before launch) |
 | `app_stop` | `packageName`, `serial?` | Text | ADB | Force-stop an app |
 | `app_install` | `apkPath`, `serial?` | Text | ADB | Install an APK file from host machine |
 | `app_uninstall` | `packageName`, `serial?` | Text | ADB | Uninstall an app |
@@ -657,7 +657,7 @@ Derived from [control_msg.h](https://github.com/Genymobile/scrcpy/blob/master/ap
 | `UHID_INPUT` | 13 | variable | id(2) + size(2) + data | (future: HID input) |
 | `UHID_DESTROY` | 14 | 3 | id(2) | (future: HID cleanup) |
 | `OPEN_HARD_KEYBOARD_SETTINGS` | 15 | 1 | — | (not exposed) |
-| `START_APP` | 16 | 2+len | name_length(1) + name(UTF-8) | `app_start` |
+| `START_APP` | 16 | 2+len | name_length(1) + name(UTF-8) | `app_start` (requires scrcpy 3.0+; ADB is used below 3.0) |
 | `RESET_VIDEO` | 17 | 1 | — | (not exposed) |
 
 **Key constants:**

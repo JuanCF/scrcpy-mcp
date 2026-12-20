@@ -481,6 +481,11 @@ export async function startAppViaScrcpy(
     throw new Error(`No active scrcpy session for device ${serial}`)
   }
 
+  const version = detectScrcpyVersion()
+  if (!isVersionAtLeast(version, 3, 0, 0)) {
+    throw new Error(`START_APP requires scrcpy 3.0 or newer (server version ${version})`)
+  }
+
   const msg = serializeStartApp(packageName)
   sendControlMessage(serial, msg)
 }
