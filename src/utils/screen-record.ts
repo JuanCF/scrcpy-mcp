@@ -105,8 +105,8 @@ export async function stopScreenrecordOnDevice(
 
 const SCREEN_RECORD_SIGNAL_RETRY_MS = 100
 
-/** The last digits of SigCgt in which the bit of SIGINT (0x2) is not set. Exported for tests. */
-export const SIGINT_NOT_CAUGHT_DIGITS = "014589cd"
+/** The last digits of SigCgt in which the bit of SIGINT (0x2) is set. Exported for tests. */
+export const SIGINT_CAUGHT_DIGITS = "2367abef"
 
 /** Stop a recording with one signal, also if another stop may have signalled it already. */
 export async function stopRecordingAtShutdown(
@@ -131,8 +131,8 @@ export async function stopRecordingAtShutdown(
   // not found and is looked up again.
   const command =
     `p=$(pgrep -f ${pattern}); status=$?; [ "$status" -le 1 ] || exit "$status"; state=not-found; ` +
-    `for i in $p; do grep -q "SigCgt.*[${SIGINT_NOT_CAUGHT_DIGITS}]$" /proc/$i/status 2>/dev/null || ` +
-    `{ kill -INT $i && state=signalled; }; done; echo $state`
+    `for i in $p; do grep -q "SigCgt.*[${SIGINT_CAUGHT_DIGITS}]$" /proc/$i/status 2>/dev/null && ` +
+    `kill -INT $i && state=signalled; done; echo $state`
 
   let failed = false
   while (!closed) {

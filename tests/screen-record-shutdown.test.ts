@@ -1,7 +1,7 @@
 import { EventEmitter } from "events"
 import { constants } from "os"
 import { PassThrough } from "stream"
-import type { ChildProcess } from "child_process"
+import { execFileSync, type ChildProcess } from "child_process"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
@@ -200,13 +200,34 @@ describe("screen recording shutdown", () => {
   })
 
   it("tells from the last digit of SigCgt whether SIGINT is still caught", async () => {
-    const { SIGINT_NOT_CAUGHT_DIGITS } = await import("../src/utils/screen-record.js")
-    const notCaught = new RegExp(`SigCgt.*[${SIGINT_NOT_CAUGHT_DIGITS}]$`)
+    const { SIGINT_CAUGHT_DIGITS } = await import("../src/utils/screen-record.js")
+    const caught = new RegExp(`SigCgt.*[${SIGINT_CAUGHT_DIGITS}]$`)
     const sigintBit = 1 << (constants.signals.SIGINT - 1)
     for (const digit of "0123456789abcdef") {
-      expect(notCaught.test(`SigCgt:\t0000004c400084f${digit}`), digit)
-        .toBe((parseInt(digit, 16) & sigintBit) === 0)
+      expect(caught.test(`SigCgt:\t0000004c400084f${digit}`), digit)
+        .toBe((parseInt(digit, 16) & sigintBit) !== 0)
     }
+  })
+
+  // Runs the command that is sent to the device in a local shell, with the
+  // commands that look at and signal a process replaced.
+  it.skipIf(process.platform === "win32").each([
+    ["still catches SIGINT", "echo 'SigCgt: 0000004c400084fb'", ["kill -INT 42", "signalled"]],
+    ["is stopping already", "echo 'SigCgt: 0000004c400084f8'", ["not-found"]],
+    ["has no SigCgt in its status", "echo 'State: R (running)'", ["not-found"]],
+    ["has a status that cannot be read", "return 2", ["not-found"]],
+  ])("signals only a screenrecord known to catch SIGINT: one that %s", async (_case, status, output) => {
+    const { recordingSessions, stopAll } = await loadTools()
+    const proc = track(recordingSessions, "SHELL", "/sdcard/shell.mp4")
+    mocks.execAdbShell.mockResolvedValue("signalled")
+    const stopping = stopAll()
+    const command = mocks.execAdbShell.mock.calls[0][1]
+    proc.close()
+    await stopping
+
+    const script = `pgrep() { echo 42; }; kill() { echo "kill $*"; }; status_file() { ${status}; }; ` +
+      `grep() { text=$(status_file) || return 2; printf '%s\\n' "$text" | command grep "$1" "$2"; }; ${command}`
+    expect(execFileSync("sh", ["-c", script], { encoding: "utf8" }).trim().split("\n")).toEqual(output)
   })
 
   it("takes over a screen_record_stop whose adb command the shutdown cut off", async () => {
