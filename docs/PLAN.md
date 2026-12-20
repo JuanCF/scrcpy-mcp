@@ -394,7 +394,7 @@ All input tools use **scrcpy's control protocol natively** when a session is act
 |-----------|-----------|---------|-----|-------------|
 | `tap` | `x`, `y`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Tap at screen coordinates |
 | `swipe` | `x1`, `y1`, `x2`, `y2`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Swipe gesture between two points |
-| `long_press` | `x`, `y`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Long press at coordinates |
+| `long_press` | `x`, `y`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Long press at coordinates; without `duration`, holds for the device's long-press time plus 100 ms. An explicit duration at or below the device's long-press time can act as a tap |
 | `drag_drop` | `startX`, `startY`, `endX`, `endY`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Drag after holding for the device's long-press time; `duration` is the movement time, with the hold added. Without a session the move takes longer, and Android 7.1 and older swipe without holding |
 | `input_text` | `text`, `serial?` | Text | **scrcpy** `INJECT_TEXT` / ADB | Type a text string into the focused field |
 | `key_event` | `keycode`, `serial?` | Text | **scrcpy** `INJECT_KEYCODE` / ADB | Send a key event (HOME, BACK, ENTER, POWER, VOLUME_UP, etc.) |
@@ -914,7 +914,7 @@ async ({ x, y, serial }) => {
 |--------|---------------|---------------|
 | Tap | INJECT_TOUCH_EVENT (ACTION_DOWN then ACTION_UP) | type(1) + action(1) + pointerId(8) + x(4) + y(4) + w(2) + h(2) + pressure(2) + actionButton(4) + buttons(4) |
 | Swipe | Series of INJECT_TOUCH_EVENT (DOWN, MOVE..., UP) | Same format, interpolated positions over duration |
-| Long press | INJECT_TOUCH_EVENT (DOWN, delay, UP) | Hold DOWN for duration then send UP |
+| Long press | INJECT_TOUCH_EVENT (DOWN, delay, UP) | Hold DOWN for the device's long-press time plus 100 ms (or an explicit duration) then send UP |
 | Drag and drop | Series of INJECT_TOUCH_EVENT (DOWN, hold, MOVE..., UP) | Hold DOWN for the device's long-press time plus 300 ms, then move over duration and send UP |
 | Text | INJECT_TEXT | type(1) + length(4) + text(UTF-8) |
 | Key event | INJECT_KEYCODE | type(1) + action(1) + keycode(4) + repeat(4) + metaState(4) |
@@ -926,7 +926,7 @@ async ({ x, y, serial }) => {
 |------|-------------|
 | `tap` | `adb shell input tap <x> <y>` |
 | `swipe` | `adb shell input swipe <x1> <y1> <x2> <y2> [duration_ms]` |
-| `long_press` | `adb shell input swipe <x> <y> <x> <y> <duration_ms>` (swipe to same point = long press) |
+| `long_press` | `adb shell input swipe <x> <y> <x> <y> <hold_ms>` (swipe to same point = long press; hold_ms = device long-press time + 100, or 500 + 100 if unreadable; explicit duration is used as-is) |
 | `drag_drop` | `adb shell input draganddrop <x1> <y1> <x2> <y2> <hold_ms + duration_ms>` (hold_ms = device long-press time + 300, and at least 400 + 300 on Android 8.0 to 11). The command does its own hold: the device's long-press time on Android 12 and later, 400 ms on 8.0 to 11. It then moves for the rest of the time on Android 10 and later, and for all of it on 8.0 to 9. Android 7.1 and older: `input swipe`, without a hold |
 | `input_text` | `adb shell input text "<escaped_text>"` |
 | `key_event` | `adb shell input keyevent <keycode>` |

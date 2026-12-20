@@ -94,6 +94,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 const DEFAULT_LONG_PRESS_MS = 500
+const LONG_PRESS_MARGIN_MS = 100
 // With a margin of 100 ms, a drag that moves for only 100 ms was not picked up.
 const DRAG_HOLD_MARGIN_MS = 300
 // Up to Android 11, `input draganddrop` does not see the device's long-press
@@ -101,15 +102,23 @@ const DRAG_HOLD_MARGIN_MS = 300
 // not take time from the move; a longer one still needs the longer gesture.
 const OLD_DRAG_COMMAND_HOLD_MS = 400
 
-async function dragHold(serial: string): Promise<number> {
+async function readLongPressTimeout(serial: string): Promise<number> {
   try {
     const setting = await execAdbShell(serial, "settings get secure long_press_timeout")
     const timeout = Number(setting.trim())
-    if (Number.isFinite(timeout) && timeout > 0) return timeout + DRAG_HOLD_MARGIN_MS
+    if (Number.isFinite(timeout) && timeout > 0) return timeout
   } catch {
-    // A failed settings read must not prevent the drag.
+    // A failed settings read must not prevent the gesture.
   }
-  return DEFAULT_LONG_PRESS_MS + DRAG_HOLD_MARGIN_MS
+  return DEFAULT_LONG_PRESS_MS
+}
+
+async function dragHold(serial: string): Promise<number> {
+  return await readLongPressTimeout(serial) + DRAG_HOLD_MARGIN_MS
+}
+
+async function longPressHold(serial: string): Promise<number> {
+  return await readLongPressTimeout(serial) + LONG_PRESS_MARGIN_MS
 }
 
 function sendTouchEvent(
@@ -365,11 +374,11 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "long_press",
     {
-      description: "Perform a long press at the specified coordinates",
+      description: "Perform a long press at the specified coordinates. Without a duration, holds for the device's long-press time plus a 100 ms margin.",
       inputSchema: {
         x: z.number().int().nonnegative().describe("X coordinate"),
         y: z.number().int().nonnegative().describe("Y coordinate"),
-        duration: z.number().int().positive().optional().default(500).describe("Duration in milliseconds"),
+        duration: z.number().int().positive().optional().describe("Duration in milliseconds. A value at or below the device's long-press time can act as a tap; omit it to use the device's long-press time plus 100 ms."),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: actionOutputSchema,
@@ -384,19 +393,20 @@ export function registerInputTools(server: McpServer): void {
     async ({ x, y, duration, serial }) => {
       try {
         const s = await resolveSerial(serial)
+        const hold = duration ?? await longPressHold(s)
 
         if (hasActiveSession(s)) {
           try {
-            await longPressViaScrcpy(s, x, y, duration)
-            return actionOk(`Long pressed at (${x}, ${y}) for ${duration}ms`, "scrcpy")
+            await longPressViaScrcpy(s, x, y, hold)
+            return actionOk(`Long pressed at (${x}, ${y}) for ${hold}ms`, "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[long_press] scrcpy failed, falling back to ADB: ${err.message}`)
           }
         }
 
-        await execAdbShell(s, `input swipe ${x} ${y} ${x} ${y} ${duration}`)
-        return actionOk(`Long pressed at (${x}, ${y}) for ${duration}ms`, "adb")
+        await execAdbShell(s, `input swipe ${x} ${y} ${x} ${y} ${hold}`)
+        return actionOk(`Long pressed at (${x}, ${y}) for ${hold}ms`, "adb")
       } catch (error) {
         const err = error as Error
         return actionError(err.message)

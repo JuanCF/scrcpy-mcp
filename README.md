@@ -260,7 +260,7 @@ All input tools use scrcpy (~5-10ms) when a session is active, otherwise fall ba
 |------|-------------|
 | `tap` | Tap at screen coordinates |
 | `swipe` | Swipe from one point to another |
-| `long_press` | Long press at coordinates |
+| `long_press` | Long press at coordinates; without `duration`, holds for the device's long-press time plus 100 ms. An explicit duration at or below the device's long-press time can act as a tap |
 | `drag_drop` | Drag from one point to another after holding for the device's long-press time; `duration` is the movement time, with the hold added. Without a session the move takes longer, and Android 7.1 and older swipe without holding |
 | `input_text` | Type a text string into the focused field |
 | `key_event` | Send a key event: HOME, BACK, ENTER, VOLUME_UP, VOLUME_DOWN, POWER, etc. |
