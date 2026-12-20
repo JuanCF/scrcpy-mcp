@@ -100,9 +100,6 @@ export async function stopScreenrecordOnDevice(
 
 const SCREEN_RECORD_SIGNAL_RETRY_MS = 100
 
-// How long a shutdown on Windows waits to see whether the local adb ends too.
-const WINDOWS_CONSOLE_EXIT_MS = 250
-
 async function stopRecordingAtShutdown(serial: string, recording: RecordingSession): Promise<void> {
   let closed = (recording.proc.exitCode !== null && recording.proc.exitCode !== undefined) ||
     (recording.proc.signalCode !== null && recording.proc.signalCode !== undefined)
@@ -117,18 +114,6 @@ async function stopRecordingAtShutdown(serial: string, recording: RecordingSessi
     })
   })
   const pattern = shellQuote(screenrecordPattern(recording.remotePath))
-
-  // On Windows the local adb shares the server's console, so Ctrl+C ends it
-  // too and the device stops screenrecord by itself. A SIGINT on top of that
-  // can end screenrecord before its file is complete, so only a recording
-  // whose adb is still there is signalled. Elsewhere adb has its own process
-  // group, and the signal goes out at once.
-  if (process.platform === "win32") {
-    await Promise.race([
-      localClosed,
-      new Promise((resolve) => setTimeout(resolve, WINDOWS_CONSOLE_EXIT_MS)),
-    ])
-  }
 
   try {
     while (!closed) {

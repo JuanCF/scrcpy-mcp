@@ -174,7 +174,7 @@ describe("screen recording shutdown", () => {
     ["linux", true],
     ["darwin", true],
     ["win32", false],
-  ])("on %s, starts the recording's adb with detached: %s", async (platform, detached) => {
+  ])("on %s, starts the recording's adb out of reach of Ctrl+C (detached: %s)", async (platform, detached) => {
     const { start } = await loadTools()
     const proc = new FakeProcess()
     mocks.resolveSerial.mockResolvedValue("GROUP")
@@ -187,35 +187,7 @@ describe("screen recording shutdown", () => {
       await starting
       proc.close()
     })
-    expect(mocks.spawn.mock.calls[0][2]).toMatchObject({ detached })
-  })
-
-  it("on Windows, does not signal a recording whose local adb Ctrl+C ended too", async () => {
-    const { recordingSessions, stopAll } = await loadTools()
-    const proc = track(recordingSessions, "CONSOLE", "/sdcard/console.mp4")
-    mocks.execAdbShell.mockResolvedValue("signalled")
-
-    await onPlatform("win32", async () => {
-      const stopping = stopAll()
-      await sleep(20)
-      proc.close()
-      await expect(stopping).resolves.toBeUndefined()
-    })
-    expect(mocks.execAdbShell).not.toHaveBeenCalled()
-  })
-
-  it("on Windows, signals a recording whose local adb keeps running", async () => {
-    const { recordingSessions, stopAll } = await loadTools()
-    const proc = track(recordingSessions, "CLOSED_STDIN", "/sdcard/closed-stdin.mp4")
-    mocks.execAdbShell.mockResolvedValue("signalled")
-
-    await onPlatform("win32", async () => {
-      const stopping = stopAll()
-      await vi.waitFor(() => expect(mocks.execAdbShell).toHaveBeenCalledTimes(1))
-      proc.close()
-      await expect(stopping).resolves.toBeUndefined()
-    })
-    expect(mocks.execAdbShell).toHaveBeenCalledTimes(1)
+    expect(mocks.spawn.mock.calls[0][2]).toMatchObject({ detached, windowsHide: true })
   })
 
   it("returns an error and starts no process after shutdown began", async () => {

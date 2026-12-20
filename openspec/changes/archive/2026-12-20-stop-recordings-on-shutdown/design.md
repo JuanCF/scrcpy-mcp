@@ -54,8 +54,6 @@ The second row played every time, but only by timing: the table above shows what
 
 Closing stdin 0 to 500 ms after sending `screen_record_start`, 18 times, left no `screenrecord` running. With a fake `adb` that never answers, the server exited after 5.05 s, at its time limit.
 
-With the server told that it runs on Windows (`process.platform` overridden on Linux, so that `adb` shares its process group and the 250 ms wait applies), SIGINT to the process group gave 8 of 8 files that play, and the other two cases 3 of 3 each.
-
 ## Decisions
 
 ### Move the recording state to `src/utils/screen-record.ts`
@@ -75,15 +73,16 @@ The stop is complete when the local `adb` process has closed, which follows from
 ### Refuse at the point of starting
 The check runs immediately before the process is started, with nothing awaited between them. A start that was still resolving its device when shutdown began is therefore refused, and one that got through is already in the map.
 
-### Give the recording's `adb` its own process group
-Ctrl+C sends SIGINT to the terminal's whole foreground process group, which includes the child. When the local `adb` dies, the device stops `screenrecord` by itself, and the SIGINT from the shutdown then arrives as a second signal while the file is being finished. `detached: true` puts the child in its own group, so the shutdown's signal is the only one.
+### Keep the recording's `adb` out of reach of Ctrl+C
+Ctrl+C sends SIGINT to the terminal's whole foreground process group, which includes the child. When the local `adb` dies, the device stops `screenrecord` with SIGHUP, and the SIGINT from the shutdown then arrives as a second signal while the file is being finished. `screenrecord` restores the default signal handlers at the first signal, so the second one ends it. `detached: true` puts the child in its own group, so the shutdown's signal is the only one.
 
-Not on Windows, where `detached` opens a console window. There the shutdown waits up to 250 ms for the local `adb` to close, and signals the device only if it is still running. Ctrl+C ends that `adb` too, so the device gets one stop signal; when the client closes the connection the `adb` keeps running, and the signal goes out 250 ms later than elsewhere. The reason for the shutdown is not used: Ctrl+C can also end the client first, and the server then sees a closed connection.
+On Windows `detached` can open a console window, so `windowsHide: true` is used there. With piped stdio, libuv then passes `CREATE_NO_WINDOW`, and the child does not share the server's console, which is where Ctrl+C is delivered. Node's issue #29837 reports this effect: a child started with `windowsHide: true` does not get the Ctrl+C.
 
-- *Do the same as on Windows everywhere*: delays the signal, when a client may kill the server after 0.5 s.
+- *On Windows, wait a moment and signal only if the local `adb` still runs*: delays every shutdown, and leaves a race if `adb` ends just after the wait.
+- *Skip the shutdown's signal when the local `adb` has closed*: the two race, and the server cannot see what the device has already done.
 
 ## Risks / Trade-offs
 
 - [Over Wi-Fi the signal can take longer than the 0.5 s a client allows] → The command has been handed to `adb`, a separate process, by then. It is the best that can be done without a warning.
 - [A child outlives a server that crashes without running shutdown] → The recording ends at its time limit, as before; an abrupt kill without warning is out of scope.
-- [The Windows path was only run with the platform overridden on Linux, not on Windows] → If Ctrl+C does not end the local `adb` there, the signal is still sent after the wait. A file that does not play would mean that `adb` took longer than 250 ms to end.
+- [Not run on Windows] → The isolation there rests on libuv's source, the Windows documentation and Node's issue #29837. If Ctrl+C did reach the local `adb`, the file could be left unplayable; closing the connection, which is how a client normally ends the server, is not affected.
