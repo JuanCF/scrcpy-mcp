@@ -1,4 +1,5 @@
 import { EventEmitter } from "events"
+import { constants } from "os"
 import { PassThrough } from "stream"
 import type { ChildProcess } from "child_process"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -196,6 +197,16 @@ describe("screen recording shutdown", () => {
     proc.close()
     await stopping
     expect((await manualStop).structuredContent?.success).toBe(true)
+  })
+
+  it("tells from the last digit of SigCgt whether SIGINT is still caught", async () => {
+    const { SIGINT_NOT_CAUGHT_DIGITS } = await import("../src/utils/screen-record.js")
+    const notCaught = new RegExp(`SigCgt.*[${SIGINT_NOT_CAUGHT_DIGITS}]$`)
+    const sigintBit = 1 << (constants.signals.SIGINT - 1)
+    for (const digit of "0123456789abcdef") {
+      expect(notCaught.test(`SigCgt:\t0000004c400084f${digit}`), digit)
+        .toBe((parseInt(digit, 16) & sigintBit) === 0)
+    }
   })
 
   it("takes over a screen_record_stop whose adb command the shutdown cut off", async () => {
