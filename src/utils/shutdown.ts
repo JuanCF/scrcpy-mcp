@@ -1,6 +1,7 @@
 import { stopAllSessions } from "./scrcpy.js"
 import { stopAllMjpegServers } from "./mjpeg.js"
 import { discardAllClips, finishAllRecordings, refuseNewAudioProcesses } from "./audio.js"
+import { stopAllScreenRecordings } from "./screen-record.js"
 
 export const SHUTDOWN_TIMEOUT_MS = 5000
 
@@ -19,19 +20,22 @@ export interface ShutdownOptions {
 }
 
 /**
+ * Starts stopping device screen recordings before anything else, so their
+ * signal is on its way even if the client kills the server soon afterwards.
  * Stops the MJPEG servers (and their viewer windows), then every session;
- * waits for audio recordings to finish their files and deletes the temp files
- * of audio clips still being captured. No audio process can start once this
- * has begun, so the recordings and clips it sweeps are all there will be.
+ * waits for screen and audio recordings to finish their files and deletes the
+ * temp files of audio clips still being captured. No audio or screen-recording
+ * process can start once this has begun, so the sweeps cover all there will be.
  */
 export async function stopEverything(): Promise<void> {
+  const screenRecordings = stopAllScreenRecordings()
   refuseNewAudioProcesses()
   try {
     stopAllMjpegServers()
   } catch (err) {
     console.error("[scrcpy-mcp] Stopping the video streams at shutdown failed:", err)
   }
-  await Promise.all([stopAllSessions(), discardAllClips(), finishAllRecordings()])
+  await Promise.all([screenRecordings, stopAllSessions(), discardAllClips(), finishAllRecordings()])
 }
 
 /**

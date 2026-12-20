@@ -32,8 +32,8 @@ vi.mock("../src/utils/ffmpeg.js", async (importOriginal) => ({
   findFfmpeg: () => "/mock/ffmpeg",
 }))
 
+const { screenrecordPattern } = await import("../src/utils/screen-record.js")
 const {
-  screenrecordPattern,
   DEFAULT_SCREENSHOT_MAX_SIZE,
   fitWithinFilter,
   registerVisionTools,

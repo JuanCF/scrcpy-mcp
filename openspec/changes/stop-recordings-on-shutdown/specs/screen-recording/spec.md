@@ -1,0 +1,47 @@
+# Spec Delta
+
+## Purpose
+
+Lets an agent record the device screen to a file, without leaving a recording running on the device once the server that started it is gone.
+
+## ADDED Requirements
+
+### Requirement: Recordings stop when the server shuts down
+When the client goes away or the server is asked to end, the server SHALL stop every screen recording it has started, on every device, instead of leaving it to run until its time limit.
+
+#### Scenario: Client quits during a recording
+- **WHEN** a recording is in progress and the client closes the connection
+- **THEN** the device stops recording before the recording's time limit
+
+#### Scenario: Recording that is still starting
+- **WHEN** the client closes the connection right after calling `screen_record_start`, before the device has begun to record
+- **THEN** no recording is left running on the device
+
+#### Scenario: Recordings on two devices
+- **WHEN** recordings are in progress on two devices and the client closes the connection
+- **THEN** both devices stop recording
+
+### Requirement: A recording stopped by shutdown can be played
+The server SHALL let a recording it stops at shutdown finish its file, which SHALL stay on the device at the path given to `screen_record_start`.
+
+#### Scenario: Client quits
+- **WHEN** a recording is in progress and the client closes the connection
+- **THEN** the file on the device can be played
+
+#### Scenario: Ctrl+C in a terminal
+- **WHEN** the server runs in a terminal, a recording is in progress and the user presses Ctrl+C
+- **THEN** the device stops recording and the file on the device can be played
+
+### Requirement: No recording starts during shutdown
+`screen_record_start` SHALL return an error, and SHALL NOT start a recording, once the server has begun to shut down.
+
+#### Scenario: Start that arrives during shutdown
+- **WHEN** the server is shutting down and `screen_record_start` is called
+- **THEN** the result is an error and the device does not record
+
+### Requirement: An unreachable device does not block shutdown
+The server SHALL still exit within its shutdown time limit when a device with a recording does not answer.
+
+#### Scenario: Device out of reach
+- **WHEN** a recording was started on a device that can no longer be reached and the client closes the connection
+- **THEN** the server exits within its shutdown time limit
