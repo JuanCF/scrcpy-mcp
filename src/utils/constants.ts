@@ -66,8 +66,8 @@ export const ACTION_MOVE = 2
 /**
  * Display Power Modes
  *
- * Used with SET_DISPLAY_POWER to turn the screen on or off.
- * This is more reliable than using key events for screen control.
+ * Used with SET_DISPLAY_POWER to turn the display panel on or off.
+ * This does not wake a sleeping device: that takes KEYCODE_WAKEUP.
  */
 export const DISPLAY_POWER_MODE_OFF = 0
 export const DISPLAY_POWER_MODE_ON = 1
@@ -83,6 +83,7 @@ export const DISPLAY_POWER_MODE_ON = 1
  * - KEYCODE_VOLUME_UP (24): Volume up
  * - KEYCODE_VOLUME_DOWN (25): Volume down
  * - KEYCODE_POWER (26): Power button - toggles screen on/off
+ * - KEYCODE_WAKEUP (224): Wakes the device, does nothing if it is awake
  * - KEYCODE_ENTER (66): Enter/Return key
  * - KEYCODE_MENU (82): Menu button (legacy)
  */
@@ -91,6 +92,7 @@ export const KEYCODE_BACK = 4
 export const KEYCODE_VOLUME_UP = 24
 export const KEYCODE_VOLUME_DOWN = 25
 export const KEYCODE_POWER = 26
+export const KEYCODE_WAKEUP = 224
 export const KEYCODE_ENTER = 66
 export const KEYCODE_MENU = 82
 

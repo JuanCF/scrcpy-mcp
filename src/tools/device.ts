@@ -13,6 +13,7 @@ import {
   getSession,
   stopSession,
   hasActiveSession,
+  keyEventViaScrcpy,
   sendControlMessage,
   serializeSetDisplayPower,
   serializeRotateDevice,
@@ -21,6 +22,7 @@ import {
   serializeCollapsePanels,
   waitForFrameSizeChange,
 } from "../utils/scrcpy.js"
+import { KEYCODE_WAKEUP } from "../utils/constants.js"
 import { stopMjpegServer } from "../utils/mjpeg.js"
 
 // How long rotate_device waits for the frames to change orientation.
@@ -263,6 +265,9 @@ export function registerDeviceTools(server: McpServer) {
 
         if (hasActiveSession(s)) {
           sendControlMessage(s, serializeSetDisplayPower(true));
+          // Clear the remembered panel-off state before WAKEUP;
+          // otherwise scrcpy turns the panel off again.
+          await keyEventViaScrcpy(s, KEYCODE_WAKEUP);
           return actionOk(`Screen turned on for device ${s} (via scrcpy)`);
         }
 

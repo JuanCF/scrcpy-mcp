@@ -1,5 +1,32 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
-import { connectClient, disconnectClient, callTool, expectActionOk } from "./mcp-client.js"
+import {
+  connectClient,
+  disconnectClient,
+  callTool,
+  expectActionOk,
+  parseResult,
+  stopSessionOrFail,
+} from "./mcp-client.js"
+
+async function shell(command: string): Promise<string> {
+  const result = await callTool("shell_exec", { command })
+  expect(result.isError, `shell_exec failed: ${command}`).toBeFalsy()
+  const { output, exitCode } = result.structuredContent as { output: string; exitCode: number | null }
+  expect(exitCode, `${command} exited with ${exitCode}: ${output}`).toBe(0)
+  return output
+}
+
+async function waitForWakefulness(awake: boolean): Promise<void> {
+  const deadline = Date.now() + 10000
+  for (;;) {
+    const power = await shell("dumpsys power | grep mWakefulness=")
+    if (power.includes("mWakefulness=Awake") === awake) return
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for the device to be ${awake ? "awake" : "asleep"}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+}
 
 // Turning the screen off locks most devices, which would break every later
 // file. Do NOT rely on the filename to defer this: Vitest's BaseSequencer
@@ -30,6 +57,26 @@ describe("Screen Lock Tool Integration", () => {
     it("should turn screen off", async () => {
       const result = await callTool("screen_off")
       expect(expectActionOk(result).message).toContain("off")
+    })
+  })
+
+  describe("screen_on", () => {
+    it("wakes a sleeping device through an active session", async () => {
+      try {
+        const session = parseResult(await callTool("start_session")) as {
+          status?: string
+          message?: string
+        }
+        expect(session.status, session.message).toBe("connected")
+
+        await shell("input keyevent KEYCODE_SLEEP")
+        await waitForWakefulness(false)
+
+        expectActionOk(await callTool("screen_on"))
+        await waitForWakefulness(true)
+      } finally {
+        await stopSessionOrFail()
+      }
     })
   })
 })
