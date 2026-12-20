@@ -193,6 +193,25 @@ describe("drag_drop without a session", () => {
     )
   })
 
+  it.each([
+    { sdk: "26", setting: "50", total: 1000 },
+    { sdk: "30", setting: "50", total: 1000 },
+    { sdk: "30", setting: "1000", total: 1600 },
+    { sdk: "31", setting: "50", total: 650 },
+    { sdk: "31", setting: "1000", total: 1600 },
+  ])("sends $total ms on SDK $sdk when the setting is $setting", async ({ sdk, setting, total }) => {
+    adb.getDeviceProperty.mockResolvedValue(sdk)
+    mockLongPressTimeout(setting)
+
+    const result = await dragDrop(DRAG_ARGS)
+
+    expect(result.isError).not.toBe(true)
+    expect(adb.execAdbShell).toHaveBeenCalledWith(
+      SERIAL,
+      `input draganddrop 100 200 300 600 ${total}`
+    )
+  })
+
   it("keeps the swipe fallback duration unchanged on SDK 25", async () => {
     adb.getDeviceProperty.mockResolvedValue("25")
 

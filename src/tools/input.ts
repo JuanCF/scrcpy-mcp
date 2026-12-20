@@ -96,6 +96,10 @@ function sleep(ms: number): Promise<void> {
 const DEFAULT_LONG_PRESS_MS = 500
 // With a margin of 100 ms, a drag that moves for only 100 ms was not picked up.
 const DRAG_HOLD_MARGIN_MS = 300
+// Up to Android 11, `input draganddrop` does not see the device's long-press
+// setting and always holds for Android's default time. A shorter setting must
+// not take time from the move; a longer one still needs the longer gesture.
+const OLD_DRAG_COMMAND_HOLD_MS = 400
 
 async function dragHold(serial: string): Promise<number> {
   try {
@@ -403,7 +407,7 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "drag_drop",
     {
-      description: "Perform a drag and drop gesture from one point to another, holding at the start for the device's long-press time before moving. Without a session, uses input draganddrop on Android 8.0+ (API 26), and a swipe that does not hold on older versions.",
+      description: "Perform a drag and drop gesture from one point to another, holding at the start for the device's long-press time before moving. Without a session, uses input draganddrop on Android 8.0+ (API 26), which always holds for 400 ms up to Android 11, and a swipe that does not hold on older versions.",
       inputSchema: {
         startX: z.number().int().nonnegative().describe("Start X coordinate"),
         startY: z.number().int().nonnegative().describe("Start Y coordinate"),
@@ -442,7 +446,11 @@ export function registerInputTools(server: McpServer): void {
         if (!isNaN(sdkLevel) && sdkLevel >= 26) {
           // Android 10 and later count the long-press hold as part of this duration.
           // Android 8 and 9 do not, and only move more slowly.
-          await execAdbShell(s, `input draganddrop ${startX} ${startY} ${endX} ${endY} ${hold + duration}`)
+          const commandHold = sdkLevel < 31
+            ? Math.max(hold, OLD_DRAG_COMMAND_HOLD_MS + DRAG_HOLD_MARGIN_MS)
+            : hold
+          const total = commandHold + duration
+          await execAdbShell(s, `input draganddrop ${startX} ${startY} ${endX} ${endY} ${total}`)
           return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`, "adb")
         }
 

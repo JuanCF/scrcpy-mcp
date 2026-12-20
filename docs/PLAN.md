@@ -926,7 +926,7 @@ async ({ x, y, serial }) => {
 | `tap` | `adb shell input tap <x> <y>` |
 | `swipe` | `adb shell input swipe <x1> <y1> <x2> <y2> [duration_ms]` |
 | `long_press` | `adb shell input swipe <x> <y> <x> <y> <duration_ms>` (swipe to same point = long press) |
-| `drag_drop` | `adb shell input draganddrop <x1> <y1> <x2> <y2> <hold_ms + duration_ms>` (hold_ms = device long-press time + 300). The command does its own hold: the device's long-press time on Android 12 and later, 400 ms on 8.0 to 11. It then moves for the rest of the time on Android 10 and later, and for all of it on 8.0 to 9. Android 7.1 and older: `input swipe`, without a hold |
+| `drag_drop` | `adb shell input draganddrop <x1> <y1> <x2> <y2> <hold_ms + duration_ms>` (hold_ms = device long-press time + 300, and at least 400 + 300 on Android 8.0 to 11). The command does its own hold: the device's long-press time on Android 12 and later, 400 ms on 8.0 to 11. It then moves for the rest of the time on Android 10 and later, and for all of it on 8.0 to 9. Android 7.1 and older: `input swipe`, without a hold |
 | `input_text` | `adb shell input text "<escaped_text>"` |
 | `key_event` | `adb shell input keyevent <keycode>` |
 

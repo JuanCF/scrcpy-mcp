@@ -19,6 +19,7 @@
 ## 3. Review follow-up
 
 - [x] 3.1 Say in the tool description, `README.md`, `docs/PLAN.md`, the proposal, the spec and the design how the path without a session differs by Android version, from the Android sources; verify that `openspec validate hold-before-drag --strict`, `npm run lint`, `npx tsc --noEmit`, `npm run build` and `npm run test` pass
+- [x] 3.2 On Android 8.0 to 11, pass a hold of at least 400 ms plus the margin to `input draganddrop`, with unit tests for SDK 26, 30 and 31; verify on an Android 10 phone without a session that a home screen icon moves with the setting at 50, 400 and 1000 ms
 
 ## Workflow follow-up
 
