@@ -95,6 +95,7 @@ function sleep(ms: number): Promise<void> {
 
 const DEFAULT_LONG_PRESS_MS = 500
 const LONG_PRESS_MARGIN_MS = 100
+const SETTINGS_TIMEOUT_MS = 2000
 // With a margin of 100 ms, a drag that moves for only 100 ms was not picked up.
 const DRAG_HOLD_MARGIN_MS = 300
 // Up to Android 11, `input draganddrop` does not see the device's long-press
@@ -104,7 +105,7 @@ const OLD_DRAG_COMMAND_HOLD_MS = 400
 
 async function readLongPressTimeout(serial: string): Promise<number> {
   try {
-    const setting = await execAdbShell(serial, "settings get secure long_press_timeout")
+    const setting = await execAdbShell(serial, "settings get secure long_press_timeout", SETTINGS_TIMEOUT_MS)
     const timeout = Number(setting.trim())
     if (Number.isFinite(timeout) && timeout > 0) return timeout
   } catch {

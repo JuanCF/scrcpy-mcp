@@ -47,6 +47,7 @@ async function longPress(args: Record<string, unknown>): Promise<Result> {
 
 const SERIAL = "test-serial"
 const LONG_PRESS_COMMAND = "settings get secure long_press_timeout"
+const SETTINGS_TIMEOUT_MS = 2000
 const POINTER_ID = BigInt(-2)
 const DOWN = serializeInjectTouchEvent(ACTION_DOWN, POINTER_ID, 50, 100, 360, 800, 1)
 const UP = serializeInjectTouchEvent(ACTION_UP, POINTER_ID, 50, 100, 360, 800, 0)
@@ -122,7 +123,7 @@ describe("long_press with a session", () => {
       message: `Long pressed at (100, 200) for ${hold}ms`,
       source: "scrcpy",
     })
-    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND)
+    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND, SETTINGS_TIMEOUT_MS)
   })
 
   it.each([
@@ -142,7 +143,7 @@ describe("long_press with a session", () => {
     expect(writes).toEqual([DOWN, UP])
 
     await pending
-    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND)
+    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND, SETTINGS_TIMEOUT_MS)
   })
 })
 
@@ -161,7 +162,7 @@ describe("long_press without a session", () => {
       message: `Long pressed at (100, 200) for ${hold}ms`,
       source: "adb",
     })
-    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND)
+    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND, SETTINGS_TIMEOUT_MS)
     expect(adb.execAdbShell).toHaveBeenCalledWith(
       SERIAL,
       `input swipe 100 200 100 200 ${hold}`
@@ -185,10 +186,15 @@ describe("long_press without a session", () => {
 
     expect(result.isError).not.toBe(true)
     expect(result.structuredContent?.message).toBe("Long pressed at (100, 200) for 500ms")
+    expect(adb.execAdbShell).toHaveBeenCalledTimes(1)
     expect(adb.execAdbShell).toHaveBeenCalledWith(
       SERIAL,
       "input swipe 100 200 100 200 500"
     )
-    expect(adb.execAdbShell).not.toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND)
+    expect(adb.execAdbShell).not.toHaveBeenCalledWith(
+      SERIAL,
+      LONG_PRESS_COMMAND,
+      SETTINGS_TIMEOUT_MS
+    )
   })
 })
