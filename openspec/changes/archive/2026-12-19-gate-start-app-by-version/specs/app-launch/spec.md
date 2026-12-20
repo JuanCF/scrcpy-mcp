@@ -10,7 +10,7 @@
 - **THEN** the app is launched, the result is a success with source `adb`, and the session is still active
 
 #### Scenario: Server 3.0
-- **WHEN** a session is active with a scrcpy 3.0 server and `app_start` is called with a launchable package
+- **WHEN** a session is active with a scrcpy 3.0 server and `app_start` is called without a `+` prefix for a launchable package
 - **THEN** the app is launched through scrcpy and the result is a success with source `scrcpy`
 
 ## MODIFIED Requirements
@@ -19,7 +19,7 @@
 `app_start` SHALL treat a package as launchable when it declares a main activity in the launcher, info or leanback launcher category, with a session, without one, and for `+` launches.
 
 #### Scenario: Regular app with a session
-- **WHEN** a session is active with scrcpy 3.0 or newer and the package has a launcher activity
+- **WHEN** a session is active with scrcpy 3.0 or newer and `app_start` is called without a `+` prefix for a package with a launcher activity
 - **THEN** the app is launched through scrcpy and the result is a success with source `scrcpy`
 
 #### Scenario: App with only an info activity
@@ -42,7 +42,7 @@
 When the device cannot say which activities a package has, `app_start` SHALL still request the launch instead of returning an error for that reason.
 
 #### Scenario: Check not supported, with a session
-- **WHEN** a session is active with scrcpy 3.0 or newer and the device does not support the activity query
+- **WHEN** a session is active with scrcpy 3.0 or newer, the device does not support the activity query and `app_start` is called without a `+` prefix
 - **THEN** the launch is requested through scrcpy
 
 #### Scenario: Check not supported, without a session
