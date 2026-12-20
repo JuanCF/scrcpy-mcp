@@ -10,9 +10,7 @@
 - [x] 2.2 Add a unit test with adb mocked. Cover: every active recording is signalled; the signal is repeated when no process was found and the local process still runs, and not once one was found; the stop ends when the local process closes and never kills it; a failing adb command does not reject; `screen_record_start` returns an error after shutdown began, also when it began while the device was being resolved, and starts no process. Verify that it fails against the current code
 - [x] 2.3 Implement the refusal and the shutdown stop in `src/utils/screen-record.ts`, and use the refusal in `screen_record_start`; verify that the test of 2.2 passes
 - [x] 2.4 In `stopEverything()`, start the recordings' stop before anything else and wait for it with the rest, and update its comment; verify with a unit test that the signal is sent before the streams and sessions are stopped
-
-Task 2.5 is intentionally omitted: in task 1.1, SIGINT to the server's process group stopped `screenrecord` in 0.342 s and the pulled file passed `ffprobe` without giving the local `adb` process its own group.
-
+- [x] 2.5 Start the recording's `adb` in its own process group (`detached`, except on Windows), because a second stop signal can leave the file unplayable (see `design.md`); verify with a unit test of the spawn options
 - [x] 2.6 Update the screen recording section of `docs/PLAN.md`, which also still names `pkill`; verify with `grep -n screenrecord docs/PLAN.md`
 
 ## 3. Check on a device

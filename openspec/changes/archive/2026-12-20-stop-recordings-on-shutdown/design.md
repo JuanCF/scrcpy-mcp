@@ -24,19 +24,33 @@ Built commit `16e16a6` on the feature branch before any source edit and tested w
 | Close server stdin | 2.054 s after start request | 12.845 s after start request | 10.791 s, at the time limit | Yes: H.264, 720×1600, 9.648 s |
 | SIGINT to the server's own process group | 2.055 s after start request | 2.397 s after start request | 0.342 s | Yes: H.264, 720×1600, 1.353 s |
 
-Times are from the first empty poll after the last matching process and are approximate to the polling interval. Both servers exited with code 0. No matching process remained, and only the two test files were removed. Because the process-group SIGINT case produced a playable file with the existing spawn behavior, the process-group change originally planned as task 2.5 is unnecessary and is left out.
+Times are from the first empty poll after the last matching process and are approximate to the polling interval. Both servers exited with code 0. No matching process remained, and only the two test files were removed. In the process-group case the local `adb` dies with the server, and the device then stops `screenrecord` by itself.
+
+### A second signal breaks the file
+
+On the same phone, `screenrecord` was stopped with SIGHUP or SIGINT, followed by a SIGINT after a pause, and the file was pulled once it had exited.
+
+| Pause before the second signal | Files that play (`ffprobe`) |
+| --- | ---: |
+| No second signal | 4 of 4 |
+| 20 ms | 0 of 4 |
+| 60 ms | 0 of 4 |
+| 120 ms | 1 of 4 |
+| 200 ms | 3 of 4 |
 
 ## Results with the change
 
-Repeated on the same phone, with several runs per case and a 15 s time limit. "Gone" is how long `screenrecord` kept running after the shutdown was sent.
+Same phone, 15 s time limit. "Gone" is how long `screenrecord` kept running after the shutdown was sent.
 
 | Case | Build | Files that play (`ffprobe`) | `screenrecord` gone |
 | --- | --- | ---: | ---: |
 | SIGINT to the process group | unmodified | 8 of 8 | 253–512 ms |
-| SIGINT to the process group | this change | 8 of 8 | 249–297 ms |
-| SIGINT to the process group | this change, `adb` in its own group | 8 of 8 | 520–647 ms |
-| Close server stdin | this change | 3 of 3 | 554–638 ms |
-| SIGINT to the server, SIGKILL 0.5 s later | this change | 3 of 3 | 545–665 ms |
+| SIGINT to the process group | shutdown signal only, `adb` in the server's group | 8 of 8 | 249–297 ms |
+| SIGINT to the process group | this change | 8 of 8 | 512–647 ms |
+| Close server stdin | this change | 3 of 3 | 488–660 ms |
+| SIGINT to the server, SIGKILL 0.5 s later | this change | 3 of 3 | 501–681 ms |
+
+The second row played every time, but only by timing: the table above shows what a second signal does when it arrives sooner.
 
 Closing stdin 0 to 500 ms after sending `screen_record_start`, 18 times, left no `screenrecord` running. With a fake `adb` that never answers, the server exited after 5.05 s, at its time limit.
 
@@ -59,11 +73,15 @@ The stop is complete when the local `adb` process has closed, which follows from
 ### Refuse at the point of starting
 The check runs immediately before the process is started, with nothing awaited between them. A start that was still resolving its device when shutdown began is therefore refused, and one that got through is already in the map.
 
-### Keep the recording's `adb` in its existing process group
-Ctrl+C sends SIGINT to the terminal's whole foreground process group, which includes the child. The unmodified-code reproduction showed that this stopped `screenrecord` promptly and left a playable file on the Galaxy A04e. Detaching the child is therefore not needed for this fix; the shutdown path still signals `screenrecord` on the device explicitly so it can finish writing without relying on the local client dying.
+### Give the recording's `adb` its own process group
+Ctrl+C sends SIGINT to the terminal's whole foreground process group, which includes the child. When the local `adb` dies, the device stops `screenrecord` by itself, and the SIGINT from the shutdown then arrives as a second signal while the file is being finished. `detached: true` puts the child in its own group, so the shutdown's signal is the only one.
+
+Not on Windows, where `detached` opens a console window.
+
+- *Skip the shutdown's signal when the local `adb` has closed*: the two race, and the server cannot see what the device has already done.
 
 ## Risks / Trade-offs
 
 - [Over Wi-Fi the signal can take longer than the 0.5 s a client allows] → The command has been handed to `adb`, a separate process, by then. It is the best that can be done without a warning.
 - [A child outlives a server that crashes without running shutdown] → The recording ends at its time limit, as before; an abrupt kill without warning is out of scope.
-- [On Ctrl+C the local `adb` dies too, and what the device then does with `screenrecord` was only checked on one phone, with Android 14] → If a file does not play on another device, start the recording's `adb` in its own process group; that was tried here and also works.
+- [On Windows the local `adb` stays in the server's console, so Ctrl+C can still cause a second signal] → Not tested. Closing the connection, which is how a client normally ends the server, is not affected.

@@ -160,6 +160,30 @@ describe("screen recording shutdown", () => {
     }
   })
 
+  it.each([
+    ["linux", true],
+    ["darwin", true],
+    ["win32", false],
+  ])("on %s, starts the recording's adb with detached: %s", async (platform, detached) => {
+    const { start } = await loadTools()
+    const proc = new FakeProcess()
+    mocks.resolveSerial.mockResolvedValue("GROUP")
+    mocks.spawn.mockReturnValue(proc.asChildProcess())
+    const original = Object.getOwnPropertyDescriptor(process, "platform")!
+    Object.defineProperty(process, "platform", { ...original, value: platform })
+
+    try {
+      const starting = start({ serial: "GROUP", remotePath: "/sdcard/group.mp4" })
+      await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledTimes(1))
+      proc.emit("spawn")
+      await starting
+      proc.close()
+    } finally {
+      Object.defineProperty(process, "platform", original)
+    }
+    expect(mocks.spawn.mock.calls[0][2]).toMatchObject({ detached })
+  })
+
   it("returns an error and starts no process after shutdown began", async () => {
     const { start, stopAll } = await loadTools()
     mocks.resolveSerial.mockResolvedValue("LATE")

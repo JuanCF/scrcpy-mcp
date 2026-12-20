@@ -175,7 +175,12 @@ export function registerVisionTools(server: McpServer) {
           isError: true as const,
         }
       }
-      const proc = spawn(ADB_PATH, args)
+      // In its own process group, so that Ctrl+C in a terminal does not reach
+      // it: the device stops screenrecord when this client dies, and the
+      // SIGINT the shutdown sends would then be a second one, which ends
+      // screenrecord before its file is complete. On Windows detached would
+      // open a console window instead.
+      const proc = spawn(ADB_PATH, args, { detached: process.platform !== "win32" })
       // Registered at once, before anything is awaited: while it is still
       // starting, a second screen_record_start for the device is refused and
       // screen_record_stop can stop it.

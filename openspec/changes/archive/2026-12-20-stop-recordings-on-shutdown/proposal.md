@@ -4,13 +4,13 @@
 
 A screen recording keeps running on the device after the client quits (issue #111, item 6). Shutdown stops the streams, the sessions and the audio, but not `screenrecord`, so the device records until its time limit, usually 3 minutes.
 
-Reproduced on a Galaxy A04e with the unmodified code: closing the server's stdin left `screenrecord` running until its time limit. Sending SIGINT to the server's process group stopped it promptly, and the pulled file played, so the local `adb` process does not need to be isolated from that signal on this device.
+Reproduced on a Galaxy A04e with the unmodified code: closing the server's stdin left `screenrecord` running until its time limit. Sending SIGINT to the server's process group stopped it promptly, and the pulled file played. In that case the local `adb` process dies and the device stops `screenrecord` by itself; a stop signal from the shutdown would then be a second one, which can leave the file unplayable.
 
 ## What Changes
 
 - When the server shuts down, it tells every active screen recording to stop and to finish its file. This is the first thing shutdown does, because a client may kill the server half a second after asking it to stop.
 - A recording cannot start once shutdown has begun.
-- The recording's `adb` process keeps its existing process-group behavior: the reproduction showed that a process-group SIGINT produced a playable file without detaching it.
+- The recording's `adb` process gets its own process group, except on Windows, so that Ctrl+C reaches `screenrecord` only as the shutdown's one signal.
 
 Out of scope:
 

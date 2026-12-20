@@ -868,7 +868,7 @@ server.registerTool("screenshot", {
 #### `screen_record_start` / `screen_record_stop`
 
 Screen recording uses `adb shell screenrecord` (ADB always — scrcpy's recording is tied to its GUI client). Since it runs as a persistent process:
-- `screen_record_start` spawns `adb shell screenrecord --time-limit <duration> /sdcard/scrcpy-mcp-recording.mp4` in the background
+- `screen_record_start` spawns `adb shell screenrecord --time-limit <duration> /sdcard/scrcpy-mcp-recording.mp4` in the background, in its own process group except on Windows, so that Ctrl+C does not add a second stop signal
 - `screen_record_stop` finds the device process by its exact output path with `pgrep -f`, sends it SIGINT, waits for it to finish writing, then optionally pulls the file to the host
 - Server shutdown signals every active recording before the other cleanup, refuses new starts, and waits for each local `adb` process to close without killing it; the finished files stay on their devices
 
