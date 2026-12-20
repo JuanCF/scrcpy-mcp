@@ -9,8 +9,10 @@ import { findFfmpeg } from "../utils/ffmpeg.js"
 import {
   assertScreenRecordingCanStart,
   finishedRecordings,
+  isScreenRecordingShuttingDown,
   recordingGenerations,
   recordingSessions,
+  stopRecordingAtShutdown,
   stopScreenrecordOnDevice,
   stoppingRecordings,
   type FinishedRecording,
@@ -303,23 +305,27 @@ export function registerVisionTools(server: McpServer) {
       if (session) {
         session.stopped = true;
         recordingSessions.delete(s);
-        stoppingRecordings.add(s);
         // The local client can close while device finalization is awaiting.
         const closed = new Promise<void>((resolve) => session.proc.once("close", () => resolve()));
-        try {
+        const stopOnDevice = async (): Promise<FinishedRecording> => {
           const finishedWriting = await stopScreenrecordOnDevice(
             s, session.remotePath
           ).catch((error) => {
             console.error(`[screen_record_stop ${s}] Could not stop screenrecord on the device: ${(error as Error).message}`)
             return false
           });
-          session.proc.kill("SIGINT");
-
-          await Promise.race([
-            closed,
-            new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-          ]);
-          collected = {
+          if (!finishedWriting && isScreenRecordingShuttingDown()) {
+            // Ctrl+C also ends the adb command above, perhaps after its signal
+            // was sent. Ending the recording's adb would then add a second one.
+            await stopRecordingAtShutdown(s, session);
+          } else {
+            session.proc.kill("SIGINT");
+            await Promise.race([
+              closed,
+              new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+            ]);
+          }
+          return {
             remotePath: session.remotePath,
             exit: { code: 0, signal: null },
             output: "",
@@ -327,6 +333,11 @@ export function registerVisionTools(server: McpServer) {
             finishedWriting,
             generation: session.generation,
           };
+        };
+        const stopping = stopOnDevice();
+        stoppingRecordings.set(s, stopping);
+        try {
+          collected = await stopping;
         } finally {
           stoppingRecordings.delete(s);
         }

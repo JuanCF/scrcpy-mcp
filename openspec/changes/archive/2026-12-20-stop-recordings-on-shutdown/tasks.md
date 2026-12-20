@@ -11,7 +11,8 @@
 - [x] 2.3 Implement the refusal and the shutdown stop in `src/utils/screen-record.ts`, and use the refusal in `screen_record_start`; verify that the test of 2.2 passes
 - [x] 2.4 In `stopEverything()`, start the recordings' stop before anything else and wait for it with the rest, and update its comment; verify with a unit test that the signal is sent before the streams and sessions are stopped
 - [x] 2.5 Keep the recording's `adb` out of reach of Ctrl+C (`detached`, or `windowsHide` on Windows), because a second stop signal can leave the file unplayable (see `design.md`); verify with a unit test of the spawn options
-- [x] 2.6 Update the screen recording section of `docs/PLAN.md`, which also still names `pkill`; verify with `grep -n screenrecord docs/PLAN.md`
+- [x] 2.6 Send the signal only to a `screenrecord` that still catches SIGINT, repeat a command that failed, and wait for a `screen_record_stop` in progress; verify with unit tests, and on the phone with a stop signal sent before the shutdown and with SIGINT during a stop
+- [x] 2.7 Update the screen recording section of `docs/PLAN.md`, which also still names `pkill`; verify with `grep -n screenrecord docs/PLAN.md`
 
 ## 3. Check on a device
 

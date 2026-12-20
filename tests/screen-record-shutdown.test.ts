@@ -60,6 +60,7 @@ async function loadTools() {
   return {
     recordingSessions: screenRecord.recordingSessions,
     start: handlers.get("screen_record_start")!,
+    stop: handlers.get("screen_record_stop")!,
     stopAll: stopAll!,
   }
 }
@@ -151,6 +152,77 @@ describe("screen recording shutdown", () => {
     await sleep(250)
     expect(mocks.execAdbShell).toHaveBeenCalledTimes(1)
     expect(proc.kill).not.toHaveBeenCalled()
+  })
+
+  it("repeats a signal command that failed, until one succeeds", async () => {
+    const { recordingSessions, stopAll } = await loadTools()
+    const proc = track(recordingSessions, "FLAKY", "/sdcard/flaky.mp4")
+    mocks.execAdbShell
+      .mockRejectedValueOnce(new Error("protocol fault"))
+      .mockResolvedValue("signalled")
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    try {
+      const stopping = stopAll()
+      await vi.waitFor(() => expect(mocks.execAdbShell).toHaveBeenCalledTimes(2))
+      await sleep(250)
+      expect(mocks.execAdbShell).toHaveBeenCalledTimes(2)
+      proc.close()
+      await expect(stopping).resolves.toBeUndefined()
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  it("waits for a screen_record_stop in progress, without a signal of its own", async () => {
+    const { recordingSessions, stop, stopAll } = await loadTools()
+    const proc = track(recordingSessions, "STOPPING", "/sdcard/stopping.mp4")
+    mocks.resolveSerial.mockResolvedValue("STOPPING")
+    let finishSignal!: (output: string) => void
+    mocks.execAdbShell
+      .mockReturnValueOnce(new Promise((resolve) => { finishSignal = resolve }))
+      .mockResolvedValue("done")
+
+    const manualStop = stop({ serial: "STOPPING" })
+    await vi.waitFor(() => expect(mocks.execAdbShell).toHaveBeenCalledTimes(1))
+    let settled = false
+    const stopping = stopAll().then(() => { settled = true })
+    await sleep(50)
+    expect(settled).toBe(false)
+    expect(mocks.execAdbShell).toHaveBeenCalledTimes(1)
+
+    finishSignal("")
+    await vi.waitFor(() => expect(proc.kill).toHaveBeenCalled())
+    proc.close()
+    await stopping
+    expect((await manualStop).structuredContent?.success).toBe(true)
+  })
+
+  it("takes over a screen_record_stop whose adb command the shutdown cut off", async () => {
+    const { recordingSessions, stop, stopAll } = await loadTools()
+    const proc = track(recordingSessions, "CUT_OFF", "/sdcard/cut-off.mp4")
+    mocks.resolveSerial.mockResolvedValue("CUT_OFF")
+    let failStop!: (error: Error) => void
+    mocks.execAdbShell
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { failStop = reject }))
+      .mockResolvedValue("signalled")
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    try {
+      const manualStop = stop({ serial: "CUT_OFF" })
+      await vi.waitFor(() => expect(mocks.execAdbShell).toHaveBeenCalledTimes(1))
+      const stopping = stopAll()
+      failStop(new Error("killed by SIGINT"))
+      await vi.waitFor(() => expect(mocks.execAdbShell).toHaveBeenCalledTimes(2))
+      expect(mocks.execAdbShell.mock.calls[1][1]).toContain("SigCgt")
+      expect(proc.kill).not.toHaveBeenCalled()
+      proc.close()
+      await expect(stopping).resolves.toBeUndefined()
+      await manualStop
+      expect(proc.kill).not.toHaveBeenCalled()
+    } finally {
+      errors.mockRestore()
+    }
   })
 
   it("does not reject when the adb signal command fails", async () => {

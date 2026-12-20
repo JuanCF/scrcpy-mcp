@@ -15,7 +15,8 @@ export const recordingSessions: Map<string, RecordingSession> = new Map()
 
 // A start must wait until an earlier stop has finished its device-side process
 // lookup: that lookup is by output path and could otherwise match the new recording.
-export const stoppingRecordings: Set<string> = new Set()
+// The shutdown waits for these stops too.
+export const stoppingRecordings: Map<string, Promise<unknown>> = new Map()
 
 /** A recording that ended on its own, kept until screen_record_stop collects it. */
 export interface FinishedRecording {
@@ -46,6 +47,10 @@ export const finishedRecordings: Map<string, FinishedRecording> = new Map()
 export const recordingGenerations: Map<string, number> = new Map()
 
 let shuttingDown = false
+
+export function isScreenRecordingShuttingDown(): boolean {
+  return shuttingDown
+}
 
 /** Refuse a process that would outlive the shutdown sweep. */
 export function assertScreenRecordingCanStart(): void {
@@ -100,7 +105,10 @@ export async function stopScreenrecordOnDevice(
 
 const SCREEN_RECORD_SIGNAL_RETRY_MS = 100
 
-async function stopRecordingAtShutdown(serial: string, recording: RecordingSession): Promise<void> {
+/** Stop a recording with one signal, also if another stop may have signalled it already. */
+export async function stopRecordingAtShutdown(
+  serial: string, recording: RecordingSession
+): Promise<void> {
   let closed = (recording.proc.exitCode !== null && recording.proc.exitCode !== undefined) ||
     (recording.proc.signalCode !== null && recording.proc.signalCode !== undefined)
   const localClosed = new Promise<void>((resolve) => {
@@ -114,24 +122,33 @@ async function stopRecordingAtShutdown(serial: string, recording: RecordingSessi
     })
   })
   const pattern = shellQuote(screenrecordPattern(recording.remotePath))
+  // screenrecord catches SIGINT (0x2 in SigCgt) only until its first stop
+  // signal; a second one ends it before the file is complete. One that does not
+  // catch it is stopping already, or has not set itself up yet, so it counts as
+  // not found and is looked up again.
+  const command =
+    `p=$(pgrep -f ${pattern}); status=$?; [ "$status" -le 1 ] || exit "$status"; state=not-found; ` +
+    `for i in $p; do grep -q "SigCgt.*[014589cd]$" /proc/$i/status 2>/dev/null || ` +
+    `{ kill -INT $i && state=signalled; }; done; echo $state`
 
-  try {
-    while (!closed) {
+  let failed = false
+  while (!closed) {
+    try {
       const state = await Promise.race([
-        execAdbShell(
-          serial,
-          `p=$(pgrep -f ${pattern}); status=$?; [ "$status" -le 1 ] || exit "$status"; if [ -z "$p" ]; then echo not-found; else kill -INT $p; echo signalled; fi`,
-        ),
+        execAdbShell(serial, command),
         localClosed.then(() => null),
       ])
       if (state === null || state === "signalled") break
-      await Promise.race([
-        new Promise((resolve) => setTimeout(resolve, SCREEN_RECORD_SIGNAL_RETRY_MS)),
-        localClosed,
-      ])
+    } catch (error) {
+      if (!failed) {
+        console.error(`[screenrecord ${serial}] Could not stop screenrecord at shutdown, trying again: ${(error as Error).message}`)
+      }
+      failed = true
     }
-  } catch (error) {
-    console.error(`[screenrecord ${serial}] Could not stop screenrecord at shutdown: ${(error as Error).message}`)
+    await Promise.race([
+      new Promise((resolve) => setTimeout(resolve, SCREEN_RECORD_SIGNAL_RETRY_MS)),
+      localClosed,
+    ])
   }
 
   // Left to close on its own, the local adb client does so once screenrecord
@@ -147,5 +164,6 @@ export async function stopAllScreenRecordings(): Promise<void> {
     recording.stopped = true
     return stopRecordingAtShutdown(serial, recording)
   })
-  await Promise.all(stopping)
+  // A screen_record_stop in progress sends its own signal.
+  await Promise.allSettled([...stopping, ...stoppingRecordings.values()])
 }
