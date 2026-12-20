@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
-import { connectClient, disconnectClient, callTool, parseResult } from "./mcp-client.js"
+import { connectClient, disconnectClient, callTool, expectActionOk, parseResult } from "./mcp-client.js"
 
 describe("Input Tools Integration", () => {
   beforeAll(async () => {
@@ -65,6 +65,8 @@ describe("Input Tools Integration", () => {
 
   describe("drag_drop", () => {
     it("should perform a drag and drop gesture", async () => {
+      expectActionOk(await callTool("app_start", { packageName: "com.android.settings" }))
+
       const result = await callTool("drag_drop", {
         startX: 100,
         startY: 500,
