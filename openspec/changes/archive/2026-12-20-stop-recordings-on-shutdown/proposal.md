@@ -10,7 +10,7 @@ Reproduced on a Galaxy A04e with the unmodified code: closing the server's stdin
 
 - When the server shuts down, it tells every active screen recording to stop and to finish its file. This is the first thing shutdown does, because a client may kill the server half a second after asking it to stop.
 - A recording cannot start once shutdown has begun.
-- The recording's `adb` process gets its own process group, except on Windows, so that Ctrl+C reaches `screenrecord` only as the shutdown's one signal.
+- The recording's `adb` process gets its own process group, except on Windows, so that Ctrl+C reaches `screenrecord` only as the shutdown's one signal. On Windows, the shutdown signals a recording only if its `adb` is still running a moment later.
 
 Out of scope:
 
