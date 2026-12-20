@@ -93,6 +93,21 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+const DEFAULT_LONG_PRESS_MS = 500
+// With a margin of 100 ms, a drag that moves for only 100 ms was not picked up.
+const DRAG_HOLD_MARGIN_MS = 300
+
+async function dragHold(serial: string): Promise<number> {
+  try {
+    const setting = await execAdbShell(serial, "settings get secure long_press_timeout")
+    const timeout = Number(setting.trim())
+    if (Number.isFinite(timeout) && timeout > 0) return timeout + DRAG_HOLD_MARGIN_MS
+  } catch {
+    // A failed settings read must not prevent the drag.
+  }
+  return DEFAULT_LONG_PRESS_MS + DRAG_HOLD_MARGIN_MS
+}
+
 function sendTouchEvent(
   serial: string,
   action: number,
@@ -145,7 +160,8 @@ async function swipeViaScrcpy(
   y1: number,
   x2: number,
   y2: number,
-  duration: number
+  duration: number,
+  hold = 0
 ): Promise<void> {
   const start = nativeToFrame(serial, x1, y1)
   const end = nativeToFrame(serial, x2, y2)
@@ -157,6 +173,7 @@ async function swipeViaScrcpy(
   const stepDelay = duration / steps
 
   sendTouchEvent(serial, ACTION_DOWN, start.x, start.y, width, height, 1.0)
+  if (hold > 0) await sleep(hold)
   await sleep(stepDelay)
 
   for (let i = 1; i < steps; i++) {
@@ -386,13 +403,13 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "drag_drop",
     {
-      description: "Perform a drag and drop gesture from one point to another. Uses input draganddrop on Android 8.0+ (API 26), falls back to swipe on older versions.",
+      description: "Perform a drag and drop gesture from one point to another, holding at the start for the device's long-press time before moving. Uses input draganddrop on Android 8.0+ (API 26), falls back to swipe on older versions.",
       inputSchema: {
         startX: z.number().int().nonnegative().describe("Start X coordinate"),
         startY: z.number().int().nonnegative().describe("Start Y coordinate"),
         endX: z.number().int().nonnegative().describe("End X coordinate"),
         endY: z.number().int().nonnegative().describe("End Y coordinate"),
-        duration: z.number().int().positive().optional().default(300).describe("Duration in milliseconds"),
+        duration: z.number().int().positive().optional().default(300).describe("Time spent moving in milliseconds; the long-press hold is added to it. Use 100 or more: a near-instant move does not drag"),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: actionOutputSchema,
@@ -407,10 +424,11 @@ export function registerInputTools(server: McpServer): void {
     async ({ startX, startY, endX, endY, duration, serial }) => {
       try {
         const s = await resolveSerial(serial)
+        const hold = await dragHold(s)
 
         if (hasActiveSession(s)) {
           try {
-            await swipeViaScrcpy(s, startX, startY, endX, endY, duration)
+            await swipeViaScrcpy(s, startX, startY, endX, endY, duration, hold)
             return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`, "scrcpy")
           } catch (error) {
             const err = error as Error
@@ -422,7 +440,8 @@ export function registerInputTools(server: McpServer): void {
         const sdkLevel = parseInt(sdkStr, 10)
 
         if (!isNaN(sdkLevel) && sdkLevel >= 26) {
-          await execAdbShell(s, `input draganddrop ${startX} ${startY} ${endX} ${endY} ${duration}`)
+          // Recent Android versions count the long-press hold as part of this duration.
+          await execAdbShell(s, `input draganddrop ${startX} ${startY} ${endX} ${endY} ${hold + duration}`)
           return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`, "adb")
         }
 
