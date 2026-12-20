@@ -395,7 +395,7 @@ All input tools use **scrcpy's control protocol natively** when a session is act
 | `tap` | `x`, `y`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Tap at screen coordinates |
 | `swipe` | `x1`, `y1`, `x2`, `y2`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Swipe gesture between two points |
 | `long_press` | `x`, `y`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Long press at coordinates |
-| `drag_drop` | `startX`, `startY`, `endX`, `endY`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Drag after holding for the device's long-press time; `duration` is the movement time, with the hold added |
+| `drag_drop` | `startX`, `startY`, `endX`, `endY`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Drag after holding for the device's long-press time; `duration` is the movement time, with the hold added. Without a session the move takes longer, and Android 7.1 and older swipe without holding |
 | `input_text` | `text`, `serial?` | Text | **scrcpy** `INJECT_TEXT` / ADB | Type a text string into the focused field |
 | `key_event` | `keycode`, `serial?` | Text | **scrcpy** `INJECT_KEYCODE` / ADB | Send a key event (HOME, BACK, ENTER, POWER, VOLUME_UP, etc.) |
 | `scroll` | `x`, `y`, `dx`, `dy`, `serial?` | Text | **scrcpy** `INJECT_SCROLL_EVENT` / ADB | Scroll at position (dx=horizontal, dy=vertical) |
@@ -926,7 +926,7 @@ async ({ x, y, serial }) => {
 | `tap` | `adb shell input tap <x> <y>` |
 | `swipe` | `adb shell input swipe <x1> <y1> <x2> <y2> [duration_ms]` |
 | `long_press` | `adb shell input swipe <x> <y> <x> <y> <duration_ms>` (swipe to same point = long press) |
-| `drag_drop` | `adb shell input draganddrop <x1> <y1> <x2> <y2> [hold_ms + duration_ms]` (hold = device long-press time + 300 ms; duration = movement time) |
+| `drag_drop` | `adb shell input draganddrop <x1> <y1> <x2> <y2> <hold_ms + duration_ms>` (hold_ms = device long-press time + 300). The command does its own hold: the device's long-press time on Android 12 and later, 400 ms on 8.0 to 11. It then moves for the rest of the time on Android 10 and later, and for all of it on 8.0 to 9. Android 7.1 and older: `input swipe`, without a hold |
 | `input_text` | `adb shell input text "<escaped_text>"` |
 | `key_event` | `adb shell input keyevent <keycode>` |
 

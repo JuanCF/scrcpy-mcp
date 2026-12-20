@@ -4,7 +4,7 @@
 
 See proposal.md for the motivation. With a session, `drag_drop` calls `swipeViaScrcpy()`. Without one it runs `input draganddrop <x1> <y1> <x2> <y2> <duration>` on Android 8.0 and later.
 
-`input draganddrop` touches down, sleeps for the long-press time and then moves until `down + duration`. In the Android 11, 14 and current sources that end time is counted from the touch down, so the sleep uses up the duration. When the duration is shorter than the sleep there is no move at all, only a release at the end point. In the Android 8.0 source the duration starts after the sleep.
+`input draganddrop` touches down, sleeps for the long-press time and then moves until `down + duration`. In the sources of Android 10 and later that end time is counted from the touch down, so the sleep uses up the duration. When the duration is shorter than the sleep there is no move at all, only a release at the end point. In the sources of Android 8.0 to 9 the duration starts after the sleep. The sleep follows the device's setting on Android 12 and later. Up to Android 11 the command runs in its own process, which does not see the setting and sleeps for the default 400 ms.
 
 The long-press time is the secure setting `long_press_timeout`. Android's default is 400 ms, the A04e has 500 ms, and users can raise it in the accessibility settings.
 
@@ -63,8 +63,9 @@ The setting is read on every call. It costs one adb call, in a gesture that alre
 - *A separate drag function*: repeats the interpolation for one extra wait.
 
 ### Pass hold plus duration to `input draganddrop`
-This leaves time to move after the sleep on the Android versions that count it. Android 8.0 moves for hold plus duration instead, which is slower but still a drag, so no version check is needed.
+This leaves time to move after the sleep on Android 10 and later, which count it. The move then lasts 300 ms longer than `duration` on Android 12 and later, because the command sleeps for the setting alone and the margin goes to the move. Android 8.0 to 9 move for hold plus duration, which is slower but still a drag, so no version check is needed.
 
+- *Passing only `duration` on Android 8.0 to 9*: gives the exact time, but starts a short move as soon as the sleep ends. With a session, moving that soon after the long-press time did not pick the icon up, and there is no such device to test on.
 - *Sending the touches one by one with `input motionevent`*: starts a process for each event, and older versions do not have it.
 
 ### Test the messages, then the device
@@ -75,7 +76,7 @@ The `drag_drop` integration case now really drags whatever is under its coordina
 ## Risks / Trade-offs
 
 - [Callers see a longer call for the same `duration`] → The description says that the hold is added. A shorter call did not drag.
-- [On Android 11, `input` runs outside the system process and, from its source, sleeps for 400 ms whatever the setting says. A device with a longer setting may still not pick the item up without a session] → Not tested, for lack of a device. The session path does not depend on it.
-- [With `input draganddrop` on Android 11 and later the first move jumps part of the way, because the position is computed from the touch down] → It dropped the icon in the right cell in every try that left time to move.
+- [On Android 8.0 to 11, `input` sleeps for 400 ms whatever the setting says. A device with a longer setting may still not pick the item up without a session] → Not tested, for lack of a device. The session path does not depend on it.
+- [With `input draganddrop` on Android 10 and later the first move jumps part of the way, because the position is computed from the touch down] → It dropped the icon in the right cell in every try that left time to move.
 - [The session closes during the hold] → Sending throws and the tool falls back to adb, as it does today.
 - [Measured on one phone and one launcher] → The hold follows the device's own setting, which is what Android views use to detect a long press.

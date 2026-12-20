@@ -403,13 +403,13 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "drag_drop",
     {
-      description: "Perform a drag and drop gesture from one point to another, holding at the start for the device's long-press time before moving. Uses input draganddrop on Android 8.0+ (API 26), falls back to swipe on older versions.",
+      description: "Perform a drag and drop gesture from one point to another, holding at the start for the device's long-press time before moving. Without a session, uses input draganddrop on Android 8.0+ (API 26), and a swipe that does not hold on older versions.",
       inputSchema: {
         startX: z.number().int().nonnegative().describe("Start X coordinate"),
         startY: z.number().int().nonnegative().describe("Start Y coordinate"),
         endX: z.number().int().nonnegative().describe("End X coordinate"),
         endY: z.number().int().nonnegative().describe("End Y coordinate"),
-        duration: z.number().int().positive().optional().default(300).describe("Time spent moving in milliseconds; the long-press hold is added to it. Use 100 or more: a near-instant move does not drag"),
+        duration: z.number().int().positive().optional().default(300).describe("Time spent moving in milliseconds; the long-press hold is added to it. Without a session the move takes longer than this. Use 100 or more: a near-instant move does not drag"),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: actionOutputSchema,
@@ -440,7 +440,8 @@ export function registerInputTools(server: McpServer): void {
         const sdkLevel = parseInt(sdkStr, 10)
 
         if (!isNaN(sdkLevel) && sdkLevel >= 26) {
-          // Recent Android versions count the long-press hold as part of this duration.
+          // Android 10 and later count the long-press hold as part of this duration.
+          // Android 8 and 9 do not, and only move more slowly.
           await execAdbShell(s, `input draganddrop ${startX} ${startY} ${endX} ${endY} ${hold + duration}`)
           return actionOk(`Dragged from (${startX}, ${startY}) to (${endX}, ${endY}) in ${duration}ms`, "adb")
         }

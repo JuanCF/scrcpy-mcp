@@ -8,8 +8,8 @@ Reproduced on a Galaxy A04e (Android 14) by dragging a home screen icon to an em
 
 ## What Changes
 
-- `drag_drop` holds still at the start point until the device's own long-press time has passed, and then moves. It does so with and without a session.
-- `duration` is the time spent moving. The hold is added to it, so a call takes longer than before: about 1.1 s instead of 0.3 s by default on the A04e.
+- `drag_drop` holds still at the start point until the device's own long-press time has passed, and then moves. Without a session the device's own drag command does the hold: it follows that setting on Android 12 and later, and holds for 400 ms on Android 8.0 to 11.
+- `duration` is the time spent moving. The hold is added to it, so a call takes longer than before: about 1.1 s instead of 0.3 s by default on the A04e. Without a session the move itself also takes longer than `duration`.
 - The tool description, `README.md` and `docs/PLAN.md` say so.
 
 Out of scope:

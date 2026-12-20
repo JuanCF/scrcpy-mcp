@@ -16,6 +16,10 @@
 - [x] 2.4 On the same phone, set `long_press_timeout` to 1000, repeat the default drag with and without a session, and restore the setting to 500; verify that the icon moved both times and that `settings get secure long_press_timeout` says 500
 - [x] 2.5 On the same phone, with a session, `swipe` up from the same icon; verify that the app drawer opens and the icon is still in its cell
 
+## 3. Review follow-up
+
+- [x] 3.1 Say in the tool description, `README.md`, `docs/PLAN.md`, the proposal, the spec and the design how the path without a session differs by Android version, from the Android sources; verify that `openspec validate hold-before-drag --strict`, `npm run lint`, `npx tsc --noEmit`, `npm run build` and `npm run test` pass
+
 ## Workflow follow-up
 
 - Open a pull request for this item only, naming the device and Android version it was tested on.
