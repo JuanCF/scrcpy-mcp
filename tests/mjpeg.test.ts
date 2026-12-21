@@ -146,9 +146,25 @@ describe("MJPEG server", () => {
     return ports
   }
 
+  // Another process can take a port between freePorts() and the bind, so a
+  // bind that finds it taken is retried with fresh ports.
+  async function overlappingStarts(): Promise<[number, number]> {
+    for (let attempt = 1; ; attempt++) {
+      const [first, second] = await freePorts(2)
+      const results = await Promise.allSettled([
+        startMjpegServer(serial, first),
+        startMjpegServer(serial, second),
+      ])
+      const failure = results.find((result) => result.status === "rejected")
+      if (!failure) return [first, second]
+      stopMjpegServer(serial)
+      const code = (failure.reason as NodeJS.ErrnoException).code
+      if (code !== "EADDRINUSE" || attempt === 5) throw failure.reason
+    }
+  }
+
   it("leaves only one server listening when two starts overlap", async () => {
-    const [first, second] = await freePorts(2)
-    await Promise.all([startMjpegServer(serial, first), startMjpegServer(serial, second)])
+    const [first, second] = await overlappingStarts()
 
     const listening = [await accepts(first), await accepts(second)]
     expect(listening.filter(Boolean)).toHaveLength(1)
