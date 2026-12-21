@@ -155,11 +155,13 @@ describe("MJPEG server", () => {
         startMjpegServer(serial, first),
         startMjpegServer(serial, second),
       ])
-      const failure = results.find((result) => result.status === "rejected")
-      if (!failure) return [first, second]
+      const errors = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason as NodeJS.ErrnoException] : [])
+      if (errors.length === 0) return [first, second]
       stopMjpegServer(serial)
-      const code = (failure.reason as NodeJS.ErrnoException).code
-      if (code !== "EADDRINUSE" || attempt === 5) throw failure.reason
+      const other = errors.find((error) => error.code !== "EADDRINUSE")
+      if (other) throw other
+      if (attempt === 5) throw errors[0]
     }
   }
 
