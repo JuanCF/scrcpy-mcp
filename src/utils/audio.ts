@@ -133,6 +133,41 @@ export function listAudioSinks(serial: string): string[] {
   return Array.from(hubs.get(serial)?.sinks.keys() ?? [])
 }
 
+export type AudioSinkKind = "recording" | "playback" | "clip"
+
+// Start tools claim their use before awaiting a restart or process startup, so
+// the session lifecycle can see work that is about to use audio as well as the
+// sinks already attached to the hub.
+const audioClaims = new Map<string, Set<AudioSinkKind>>()
+
+export function claimAudioSink(serial: string, kind: AudioSinkKind): boolean {
+  const claims = audioClaims.get(serial) ?? new Set<AudioSinkKind>()
+  if (claims.has(kind) || listAudioSinks(serial).includes(kind)) return false
+  claims.add(kind)
+  audioClaims.set(serial, claims)
+  return true
+}
+
+export function releaseAudioSink(serial: string, kind: AudioSinkKind): void {
+  const claims = audioClaims.get(serial)
+  if (!claims) return
+  claims.delete(kind)
+  if (claims.size === 0) audioClaims.delete(serial)
+}
+
+export function hasAudioClaim(serial: string, kind: AudioSinkKind): boolean {
+  return audioClaims.get(serial)?.has(kind) ?? false
+}
+
+export function listAudioUsers(serial: string, exclude?: AudioSinkKind): string[] {
+  const users = new Set<string>([
+    ...listAudioSinks(serial),
+    ...(audioClaims.get(serial) ?? []),
+  ])
+  if (exclude) users.delete(exclude)
+  return Array.from(users)
+}
+
 export function stopAudioHub(serial: string): void {
   const hub = hubs.get(serial)
   if (!hub) return

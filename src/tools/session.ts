@@ -8,20 +8,20 @@ export function registerSessionTools(server: McpServer): void {
   server.registerTool(
     "start_session",
     {
-      description: "Start a scrcpy session for fast input control and screenshots. When a session is active, tap/swipe/text/screenshot are 10-50x faster. Requires scrcpy-server to be installed.",
+      description: "Start a scrcpy session for fast input control and screenshots. When a session is active, tap/swipe/text/screenshot are 10-50x faster. Options left out keep the running session's values; documented defaults apply only to a new session. A restart is refused while audio is being recorded, streamed or captured. Requires scrcpy-server to be installed.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
-        maxSize: z.number().int().positive().optional().default(1024).describe("Max screen dimension in pixels (default 1024)"),
-        maxFps: z.number().int().positive().optional().default(30).describe("Max frames per second (default 30)"),
-        audio: z.boolean().optional().default(false).describe("Enable audio capture (opt-in; default false). The default source output mutes the device speakers while capturing."),
+        maxSize: z.number().int().positive().optional().describe("Max screen dimension in pixels (default 1024 for a new session)"),
+        maxFps: z.number().int().positive().optional().describe("Max frames per second (default 30 for a new session)"),
+        audio: z.boolean().optional().describe("Enable audio capture (opt-in; default false for a new session). The default source output mutes the device speakers while capturing."),
         audioSource: z.enum([
           "output", "playback", "mic", "mic-unprocessed", "mic-camcorder",
           "mic-voice-recognition", "mic-voice-communication",
           "voice-call", "voice-call-uplink", "voice-call-downlink",
           "voice-performance",
-        ]).optional().default("output").describe("Audio source"),
-        audioDup: z.boolean().optional().default(false).describe("Keep device playback audible when using playback source (Android 13+)"),
-        stayAwake: z.boolean().optional().default(false).describe("Keep the device on while the session lasts (scrcpy --stay-awake). Only applies while the device is plugged in; the original setting is restored when the session ends."),
+        ]).optional().describe("Audio source (default output for a new session)"),
+        audioDup: z.boolean().optional().describe("Keep device playback audible when using playback source (default false for a new session; Android 13+)"),
+        stayAwake: z.boolean().optional().describe("Keep the device on while the session lasts (scrcpy --stay-awake; default false for a new session). Only applies while the device is plugged in; the original setting is restored when the session ends."),
         screenOffTimeout: z.number().int().positive().optional().describe("Screen-off timeout in seconds to apply while the session lasts (scrcpy --screen-off-timeout). Works on battery too, unlike stayAwake. Needs scrcpy 2.5+; the original timeout is restored when the session ends."),
       },
       outputSchema: {

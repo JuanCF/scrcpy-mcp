@@ -25,6 +25,9 @@ import {
   attachAudioSink,
   detachAudioSink,
   listAudioSinks,
+  claimAudioSink,
+  releaseAudioSink,
+  listAudioUsers,
   stopAudioHub,
   onAudioHubStopped,
   pcmDurationSeconds,
@@ -47,8 +50,6 @@ import {
   PCM_BYTES_PER_SECOND,
   OPUS_BYTES_PER_SECOND,
   recordingBudgetBytes,
-  claimAudioSink,
-  releaseAudioSink,
   requestPlaybackStop,
   takePlaybackStopRequest,
   finishPlaybackStart,
@@ -755,6 +756,15 @@ describe("claimAudioSink", () => {
     startAudioHub("claim-device", socket)
     attachAudioSink("claim-device", { id: "clip", write: () => {}, end: () => {} })
     expect(claimAudioSink("claim-device", "clip")).toBe(false)
+  })
+
+  it("lists attached sinks and claims, leaving out the caller's own use", () => {
+    startAudioHub("claim-device", socket)
+    attachAudioSink("claim-device", { id: "recording", write: () => {}, end: () => {} })
+    expect(claimAudioSink("claim-device", "clip")).toBe(true)
+
+    expect(listAudioUsers("claim-device")).toEqual(["recording", "clip"])
+    expect(listAudioUsers("claim-device", "clip")).toEqual(["recording"])
   })
 })
 

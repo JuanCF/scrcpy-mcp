@@ -1,6 +1,6 @@
 import http from "http"
-import { spawn, execFile } from "child_process"
-import { getLatestFrame, getSession, onFrameSizeChange } from "./scrcpy.js"
+import { spawn, execFile, ChildProcess } from "child_process"
+import { getLatestFrame, onFrameSizeChange } from "./scrcpy.js"
 import { findFfplay } from "./ffmpeg.js"
 import { describeExit, earlyExit, outputTail } from "./process.js"
 
@@ -37,9 +37,17 @@ interface MjpegEntry {
   clients: Set<http.ServerResponse>
   intervalId: NodeJS.Timeout
   port: number
+  viewerProcess: ChildProcess | null
 }
 
 const servers = new Map<string, MjpegEntry>()
+
+function stopEntryViewer(entry: MjpegEntry): void {
+  const viewer = entry.viewerProcess
+  entry.viewerProcess = null
+  if (viewer && !viewer.killed) viewer.kill()
+}
+
 const BOUNDARY = "scrcpy_frame"
 const FRAME_INTERVAL_MS = 33 // ~30 fps
 
@@ -143,10 +151,14 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
     server.close((closeErr) => {
       if (closeErr) console.error(`[mjpeg] Failed to close server for ${serial}:`, closeErr)
     })
-    servers.delete(serial)
+    const entry = servers.get(serial)
+    if (entry?.server === server) {
+      servers.delete(serial)
+      stopEntryViewer(entry)
+    }
   })
 
-  servers.set(serial, { server, clients, intervalId, port })
+  servers.set(serial, { server, clients, intervalId, port, viewerProcess: null })
   return `http://127.0.0.1:${port}`
 }
 
@@ -252,18 +264,19 @@ const viewerRestarts = new Map<string, Promise<void>>()
 function restartStreamViewer(serial: string): Promise<void> {
   const previous = viewerRestarts.get(serial) ?? Promise.resolve()
   const next = previous.then(async () => {
-    const session = getSession(serial)
-    const port = getMjpegPort(serial)
-    const viewer = session?.viewerProcess
-    if (!viewer || viewer.killed || port === null) return
+    const entry = servers.get(serial)
+    const viewer = entry?.viewerProcess
+    if (!entry || !viewer || viewer.killed) return
     const position = viewer.pid ? await viewerWindowPosition(viewer.pid) : null
     // The stream may have been stopped or restarted during the lookup; a
     // viewer reopened then would replace a live one or point at a closed URL.
-    const unchanged = getSession(serial) === session &&
-      session.viewerProcess === viewer &&
-      getMjpegPort(serial) === port
+    const unchanged = servers.get(serial) === entry && entry.viewerProcess === viewer
     if (!unchanged) return
-    const result = await startStreamViewer(serial, `http://127.0.0.1:${port}`, position ?? undefined)
+    const result = await startStreamViewer(
+      serial,
+      `http://127.0.0.1:${entry.port}`,
+      position ?? undefined
+    )
     if (!result.opened) {
       console.error(`[viewer] Could not reopen the viewer for ${serial} after a rotation: ${result.reason}`)
     }
@@ -287,13 +300,10 @@ export async function startStreamViewer(
   url: string,
   position?: WindowPosition
 ): Promise<ViewerResult> {
-  const session = getSession(serial)
-  if (!session) return { opened: false, reason: "no scrcpy session for this device" }
+  const entry = servers.get(serial)
+  if (!entry) return { opened: false, reason: "no MJPEG stream for this device" }
 
-  if (session.viewerProcess && !session.viewerProcess.killed) {
-    session.viewerProcess.kill()
-  }
-  session.viewerProcess = null
+  stopEntryViewer(entry)
 
   if (!hasViewerDisplay()) {
     return {
@@ -305,6 +315,9 @@ export async function startStreamViewer(
   // ffplay uses SDL, which can pick a broken default visual on virtual/VM X11
   // displays; reuse the resolved visual id if we have one.
   const visualId = await resolveX11VisualId()
+  if (servers.get(serial) !== entry) {
+    return { opened: false, reason: "the MJPEG stream was stopped or replaced" }
+  }
 
   const viewer = spawn(findFfplay(), [
     "-window_title", VIEWER_TITLE,
@@ -335,11 +348,13 @@ export async function startStreamViewer(
     return { opened: false, reason: `ffplay could not be started: ${spawned.message}` }
   }
 
-  session.viewerProcess = viewer
+  if (servers.get(serial) !== entry) {
+    viewer.kill()
+    return { opened: false, reason: "the MJPEG stream was stopped or replaced" }
+  }
+  entry.viewerProcess = viewer
   viewer.on("exit", () => {
-    if (session.viewerProcess === viewer) {
-      session.viewerProcess = null
-    }
+    if (entry.viewerProcess === viewer) entry.viewerProcess = null
   })
 
   // Spawning is not opening a window: ffplay exits at once when SDL cannot
@@ -359,6 +374,7 @@ export async function startStreamViewer(
 export function stopMjpegServer(serial: string): boolean {
   const entry = servers.get(serial)
   if (!entry) return false
+  servers.delete(serial)
   clearInterval(entry.intervalId)
   for (const res of entry.clients) {
     try { res.end() } catch (err) {
@@ -366,16 +382,7 @@ export function stopMjpegServer(serial: string): boolean {
     }
   }
   entry.server.close()
-
-  const session = getSession(serial)
-  if (session) {
-    if (session.viewerProcess && !session.viewerProcess.killed) {
-      session.viewerProcess.kill()
-    }
-    session.viewerProcess = null
-  }
-
-  servers.delete(serial)
+  stopEntryViewer(entry)
   return true
 }
 
