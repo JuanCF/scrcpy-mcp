@@ -131,9 +131,23 @@ describe("MJPEG server", () => {
     })
   }
 
+  // Ports the OS hands out are free; holding both open until each is known
+  // keeps the two different.
+  async function freePorts(count: number): Promise<number[]> {
+    const holders = await Promise.all(Array.from({ length: count }, () =>
+      new Promise<net.Server>((resolve, reject) => {
+        const holder = net.createServer()
+        holder.once("error", reject)
+        holder.listen(0, "127.0.0.1", () => resolve(holder))
+      })))
+    const ports = holders.map((holder) => (holder.address() as net.AddressInfo).port)
+    await Promise.all(holders.map((holder) =>
+      new Promise<void>((resolve) => holder.close(() => resolve()))))
+    return ports
+  }
+
   it("leaves only one server listening when two starts overlap", async () => {
-    const first = 47000 + Math.floor(Math.random() * 1000)
-    const second = first + 1000
+    const [first, second] = await freePorts(2)
     await Promise.all([startMjpegServer(serial, first), startMjpegServer(serial, second)])
 
     const listening = [await accepts(first), await accepts(second)]
