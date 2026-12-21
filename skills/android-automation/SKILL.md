@@ -67,6 +67,10 @@ To send or submit, `key_event({ keycode: "ENTER" })` is more reliable than tappi
 
 Within a field, `MOVE_HOME`/`MOVE_END` jump to its start or end and `DELETE`/`FORWARD_DEL` erase; `key_event` also takes Android's `KEYCODE_` names and keycode numbers.
 
+## Long press
+
+Omit `duration` for a regular long press: `long_press` reads the device's long-press timeout and holds for that plus 100 ms. An explicit `duration` is sent as-is, and a value at or below the device's long-press timeout can act as a tap instead of opening a context menu.
+
 ## Scrolling
 
 `scroll` counts mouse-wheel notches: `dy: 1` is one notch down and `dy: 5` is five (with scrcpy older than 3.3.1, a session sends at most one per call). How far a notch goes depends on the page: in Settings on a Galaxy A04e, about a quarter of the screen on the home page but under a tenth in the app list. Start with 1, and keep each step shorter than the screen so nothing is skipped. Some apps' feeds react much less to the wheel; if a `scroll` leaves the content where it was, use `swipe`:

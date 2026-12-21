@@ -39,6 +39,7 @@ const swipe = handlers.get("swipe")!
 
 const SERIAL = "test-serial"
 const LONG_PRESS_COMMAND = "settings get secure long_press_timeout"
+const SETTINGS_TIMEOUT_MS = 2000
 // Direct handler calls bypass the schema, so supply its 300 ms default.
 const DRAG_ARGS = {
   startX: 100,
@@ -113,7 +114,7 @@ async function expectSessionDrag(setting: string | Error, hold: number, duration
   expect(writes.length).toBeGreaterThan(2)
   expect(writes.slice(1, -1).every((message) => message[1] === ACTION_MOVE)).toBe(true)
   expect(writes.at(-1)).toEqual(UP)
-  expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND)
+  expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND, SETTINGS_TIMEOUT_MS)
 }
 
 beforeEach(() => {
@@ -186,7 +187,7 @@ describe("drag_drop without a session", () => {
     const result = await dragDrop(DRAG_ARGS)
 
     expect(result.isError).not.toBe(true)
-    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND)
+    expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, LONG_PRESS_COMMAND, SETTINGS_TIMEOUT_MS)
     expect(adb.execAdbShell).toHaveBeenCalledWith(
       SERIAL,
       "input draganddrop 100 200 300 600 1100"
