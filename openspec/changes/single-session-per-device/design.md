@@ -45,7 +45,7 @@ Each start checks whether shutdown has begun when its turn comes, not only when 
 ### Options are merged inside the queue
 The defaults leave the `start_session` schema and stay in the descriptions. For an active session, the wanted options are the running ones with the caller's on top, and they are compared after filling in the defaults. `audioSource` and `audioDup` count only when the wanted options have audio on. When they match, the session is reused.
 
-A session whose connection dropped does not pass its options on, with one exception: the audio tools carry them over today, so that a long automation keeps its screen-awake settings, and they continue to.
+A session whose connection dropped does not pass its options on, with one exception: the audio tools carry them over today, so that a long automation keeps its screen-awake settings, and they continue to. An audio tool sends only its audio options and says which use it is; `startSession()` takes the others from the stored session when its turn comes, so a restart queued ahead of it is not undone by an earlier copy.
 
 An option such as `screenOffTimeout`, which has no "off" value, can only be dropped with `stop_session`.
 
@@ -69,7 +69,7 @@ Today these tools restart a session that has audio on but did not get it from th
 - *Handing the process over to the new session*: more state to move, for something the session never uses.
 
 ### A dropped session is closed before it is replaced
-With the stored session no longer active, `startSession()` calls `closeSession()` on it before it starts another. The connection it had is gone, so audio is not in use and nothing is refused.
+With the stored session no longer active, `startSession()` calls `closeSession()` on it before it starts another. The session counts as active only while its control socket is open, and a dropped control socket does not end the audio socket, so the same list of audio users is checked first: a recording, stream or clip still running refuses the replacement, as for an active session. When the whole connection is gone, the audio hub has already stopped and nothing is refused.
 
 ## Risks / Trade-offs
 

@@ -53,6 +53,7 @@ const {
   __storeSessionForTests,
   closeSession,
   getSession,
+  startSession,
 } = await import("../src/utils/scrcpy.js")
 const {
   attachAudioSink,
@@ -307,6 +308,47 @@ describe("audio session restarts", () => {
       screenOffTimeout: 600,
       audio: true,
     })
+  })
+
+  it("keeps the options of a restart queued ahead of it", async () => {
+    storeActive({ maxSize: 720, stayAwake: false, audio: false })
+    // Hold the old session's teardown so the recording reads it while the
+    // queued restart is still under way.
+    let releaseKill!: () => void
+    const killGate = new Promise<void>((resolve) => { releaseKill = resolve })
+    mocks.execAdbShell.mockImplementationOnce(async () => {
+      await killGate
+      return ""
+    })
+
+    const restart = startSession(SERIAL, { stayAwake: true })
+    await vi.waitFor(() => expect(mocks.execAdbShell).toHaveBeenCalled())
+    const recording = startRecording()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    releaseKill()
+
+    await restart
+    const result = await recording
+    expect(result.isError).not.toBe(true)
+    expect(getSession(SERIAL)?.options).toMatchObject({
+      maxSize: 720,
+      stayAwake: true,
+      audio: true,
+    })
+  })
+
+  it("refuses to replace a session whose control socket dropped during another audio use", async () => {
+    const existing = storeActive({ audio: true })
+    const playback = { id: "playback", write: vi.fn(), end: vi.fn() }
+    expect(attachAudioSink(SERIAL, playback)).toBe(true)
+    existing.controlSocket = null
+
+    const result = await startRecording()
+    expect(result.isError).toBe(true)
+    expect(message(result)).toContain("playback")
+    expect(getSession(SERIAL)).toBe(existing)
+    expect(playback.end).not.toHaveBeenCalled()
+    expect(launch).not.toHaveBeenCalled()
   })
 
   it("keeps the conflicting audio settings message", async () => {

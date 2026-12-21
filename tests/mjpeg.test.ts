@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import http from "http"
+import net from "net"
 
 const FRAME = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from("test frame"), Buffer.from([0xff, 0xd9])])
 
@@ -117,6 +118,29 @@ describe("MJPEG server", () => {
     const later = await firstFrame(url)
     expect(later.type).toContain("multipart/x-mixed-replace")
     expect(later.body.toString("latin1")).toContain(`Content-Length: ${FRAME.length}`)
+  })
+
+  function accepts(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const socket = net.connect(port, "127.0.0.1")
+      socket.once("connect", () => {
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once("error", () => resolve(false))
+    })
+  }
+
+  it("leaves only one server listening when two starts overlap", async () => {
+    const first = 47000 + Math.floor(Math.random() * 1000)
+    const second = first + 1000
+    await Promise.all([startMjpegServer(serial, first), startMjpegServer(serial, second)])
+
+    const listening = [await accepts(first), await accepts(second)]
+    expect(listening.filter(Boolean)).toHaveLength(1)
+
+    stopMjpegServer(serial)
+    expect([await accepts(first), await accepts(second)]).toEqual([false, false])
   })
 
   function statusFor(url: string, host: string): Promise<number> {

@@ -51,6 +51,10 @@ When no session is active for the device, `start_session` SHALL use the document
 - **WHEN** `audio_record_start` has been called and has not returned yet, and `start_session` is called with an option that needs a restart
 - **THEN** the result is an error and the recording starts
 
+#### Scenario: Control connection dropped during a recording
+- **WHEN** an audio recording is in progress, the session's control connection drops while its audio keeps flowing, and `start_session` is called
+- **THEN** the result is an error that names the recording, and the recording goes on
+
 #### Scenario: Audio not in use
 - **WHEN** a session has audio, nothing uses it, and `start_session` is called with `audio: false`
 - **THEN** the session is restarted without audio

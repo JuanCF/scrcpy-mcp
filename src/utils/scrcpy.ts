@@ -2304,17 +2304,25 @@ async function openSession(
 
   const existing = sessions.get(s)
   const existingActive = existing !== undefined && hasActiveSession(s)
-  const wanted = mergeSessionOptions(existingActive ? existing.options : undefined, options)
+  // Audio tools keep a dropped session's options too, so a long automation
+  // keeps its frame size and screen-awake settings. They are read here, in the
+  // queue, so a restart queued ahead of this one is not undone.
+  const inherited = existing && (existingActive || audioUser !== undefined)
+    ? existing.options
+    : undefined
+  const wanted = mergeSessionOptions(inherited, options)
 
   if (existing && existingActive) {
     const optionsMatch = sessionOptionsMatch(existing.options, wanted)
     const audioReady = audioUser === undefined || existing.audioAvailable
     if (optionsMatch && audioReady) return existing
-
-    const users = listAudioUsers(s, audioUser)
-    if (users.length > 0) throw audioRestartRefusal(s, users)
   }
   if (existing) {
+    // A dropped control socket does not end the audio stream, so a session
+    // that looks inactive can still be feeding a recording.
+    const users = listAudioUsers(s, audioUser)
+    if (users.length > 0) throw audioRestartRefusal(s, users)
+
     // A caller asked for different options, or the old connection dropped.
     // Either way its host and device resources must be released before the
     // replacement starts.

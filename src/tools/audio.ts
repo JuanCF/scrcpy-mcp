@@ -150,25 +150,26 @@ async function ensureAudioSession(
     (session?.options.audioDup ?? false) === (options.audioDup ?? false)
   const restartNeeded = !active || !session.audioAvailable || !sourceMatch || !dupMatch
 
-  if (active && restartNeeded) {
+  if (restartNeeded) {
     // Restarting stops the audio hub, which would silently cut off every other
-    // recording, stream, or clip on this device. Keep this message compatible
-    // with the one audio tools have always returned for conflicting settings.
+    // recording, stream, or clip on this device, also when only the control
+    // socket dropped. Keep this message compatible with the one audio tools
+    // have always returned for conflicting settings.
     const others = listAudioUsers(s, kind)
     if (others.length > 0) {
       throw new Error(
-        `audio is already in use on ${s} (${others.join(", ")}) with audioSource=${session.options.audioSource ?? "output"}, audioDup=${session.options.audioDup ?? false}; stop it first or request the same audioSource/audioDup`
+        `audio is already in use on ${s} (${others.join(", ")}) with audioSource=${session?.options.audioSource ?? "output"}, audioDup=${session?.options.audioDup ?? false}; stop it first or request the same audioSource/audioDup`
       )
     }
   }
 
-  // Carry the previous options over even when its connection dropped, so a
-  // long audio automation keeps its frame size and screen-awake settings.
-  // startSession alone decides whether to reuse, restart or refuse, and the
-  // claim identifies this tool's own use as well as forcing an audio retry.
+  // Only the audio options are sent: startSession() inherits the others when
+  // its turn comes, even from a dropped session, so a restart queued ahead of
+  // this one keeps its settings. Passing this tool's use also forces an audio
+  // retry and leaves its own claim out of the refusal.
   const newSession = await startSession(s, {
-    ...session?.options,
-    ...options,
+    audioSource: options.audioSource ?? "output",
+    audioDup: options.audioDup ?? false,
     audio: true,
   }, kind)
 

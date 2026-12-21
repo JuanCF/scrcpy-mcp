@@ -254,6 +254,19 @@ describe("start_session options and audio users", () => {
     expect(launch).not.toHaveBeenCalled()
   })
 
+  it("refuses to replace a session whose control socket dropped during a recording", async () => {
+    const existing = storeActive({ audio: true })
+    const recording = attachUser("recording")
+    existing.controlSocket = null
+
+    const result = await callStart()
+    expect(result.isError).toBe(true)
+    expect(message(result)).toContain("audio_record_stop")
+    expect(getSession(SERIAL)).toBe(existing)
+    expect(recording.end).not.toHaveBeenCalled()
+    expect(launch).not.toHaveBeenCalled()
+  })
+
   it("tells a caller restarting during clip capture to wait for it", async () => {
     storeActive({ audio: true, stayAwake: false })
     expect(claimAudioSink(SERIAL, "clip")).toBe(true)

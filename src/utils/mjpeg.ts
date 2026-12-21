@@ -158,6 +158,9 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
     }
   })
 
+  // A concurrent start may have published its own server while this one was
+  // binding; replace it so neither is left unreachable by stopMjpegServer().
+  if (servers.has(serial)) stopMjpegServer(serial)
   servers.set(serial, { server, clients, intervalId, port, viewerProcess: null })
   return `http://127.0.0.1:${port}`
 }
