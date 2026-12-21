@@ -6,21 +6,17 @@ import { resolveSerial } from "../utils/adb.js"
 import {
   getSession,
   startSession,
-  stopSession,
+  hasActiveSession,
   type ScrcpySession,
   type AudioSourceName,
 } from "../utils/scrcpy.js"
 import {
-  startMjpegServer,
-  startStreamViewer,
-  stopMjpegServer,
-  isMjpegServerRunning,
-  getMjpegPort,
-} from "../utils/mjpeg.js"
-import {
   attachAudioSink,
   detachAudioSink,
-  listAudioSinks,
+  claimAudioSink,
+  releaseAudioSink,
+  hasAudioClaim,
+  listAudioUsers,
   createRecordingSink,
   createClipSink,
   defaultRecordingPath,
@@ -30,6 +26,7 @@ import {
   type RecordingSink,
   type PlaybackSink,
   type ClipSink,
+  type AudioSinkKind,
 } from "../utils/audio.js"
 import { probeBinary } from "../utils/ffmpeg.js"
 
@@ -82,29 +79,6 @@ onAudioHubStopped((serial) => {
   finaliseRecording(serial, "deviceLost")
 })
 
-type AudioSinkKind = "recording" | "playback" | "clip"
-
-// Each start tool awaits (session restart, free-space check, encoder spawn)
-// before its sink is attached, so "is one already running?" can't be answered
-// from the hub alone. A claim is taken synchronously up front and held until
-// the sink is attached, so a concurrent call for the same device backs off.
-const audioClaims = new Map<string, Set<AudioSinkKind>>()
-
-export function claimAudioSink(serial: string, kind: AudioSinkKind): boolean {
-  const claims = audioClaims.get(serial) ?? new Set<AudioSinkKind>()
-  if (claims.has(kind) || listAudioSinks(serial).includes(kind)) return false
-  claims.add(kind)
-  audioClaims.set(serial, claims)
-  return true
-}
-
-export function releaseAudioSink(serial: string, kind: AudioSinkKind): void {
-  const claims = audioClaims.get(serial)
-  if (!claims) return
-  claims.delete(kind)
-  if (claims.size === 0) audioClaims.delete(serial)
-}
-
 // start_audio_stream holds the playback claim until its sink is registered:
 // through a session restart and the ffplay startup check, while the sink may
 // already be attached to the hub. A stop_audio_stream in that window finds no
@@ -116,7 +90,7 @@ const playbackStopRequests = new Set<string>()
  * start is in progress, so the caller reports that nothing is playing.
  */
 export function requestPlaybackStop(serial: string): boolean {
-  if (!audioClaims.get(serial)?.has("playback")) return false
+  if (!hasAudioClaim(serial, "playback")) return false
   playbackStopRequests.add(serial)
   return true
 }
@@ -162,12 +136,6 @@ function stoppedWhileStarting() {
   }
 }
 
-function otherAudioUsers(serial: string, kind: AudioSinkKind): string[] {
-  const users = new Set<string>([...listAudioSinks(serial), ...(audioClaims.get(serial) ?? [])])
-  users.delete(kind)
-  return Array.from(users)
-}
-
 async function ensureAudioSession(
   serial: string,
   kind: AudioSinkKind,
@@ -175,54 +143,37 @@ async function ensureAudioSession(
 ): Promise<{ session: ScrcpySession; sessionRestarted: boolean }> {
   const s = await resolveSerial(serial)
   const session = getSession(s)
+  const active = session !== undefined && hasActiveSession(s)
+  const sourceMatch =
+    (session?.options.audioSource ?? "output") === (options.audioSource ?? "output")
+  const dupMatch =
+    (session?.options.audioDup ?? false) === (options.audioDup ?? false)
+  const restartNeeded = !active || !session.audioAvailable || !sourceMatch || !dupMatch
 
-  if (session && session.audioAvailable) {
-    // Reuse only when the capture settings match — otherwise the tool would
-    // report the requested source/muting state while the session keeps
-    // streaming whatever it was started with.
-    const sourceMatch =
-      (session.options.audioSource ?? "output") === (options.audioSource ?? "output")
-    const dupMatch =
-      (session.options.audioDup ?? false) === (options.audioDup ?? false)
-    if (sourceMatch && dupMatch) {
-      return { session, sessionRestarted: false }
+  if (restartNeeded) {
+    // Restarting stops the audio hub, which would silently cut off every other
+    // recording, stream, or clip on this device, also when only the control
+    // socket dropped. Keep this message compatible with the one audio tools
+    // have always returned for conflicting settings.
+    const others = listAudioUsers(s, kind)
+    if (others.length > 0) {
+      throw new Error(
+        `audio is already in use on ${s} (${others.join(", ")}) with audioSource=${session?.options.audioSource ?? "output"}, audioDup=${session?.options.audioDup ?? false}; stop it first or request the same audioSource/audioDup`
+      )
     }
   }
 
-  // Restarting stops the audio hub, which would silently cut off every other
-  // recording, stream, or clip on this device.
-  const others = otherAudioUsers(s, kind)
-  if (others.length > 0) {
-    throw new Error(
-      `audio is already in use on ${s} (${others.join(", ")}) with audioSource=${session?.options.audioSource ?? "output"}, audioDup=${session?.options.audioDup ?? false}; stop it first or request the same audioSource/audioDup`
-    )
-  }
-
-  const wasMjpegRunning = isMjpegServerRunning(s)
-  const mjpegPort = getMjpegPort(s) ?? 7183
-  const hadViewer = session?.viewerProcess ? true : false
-
-  // Free the MJPEG port and viewer before tearing the session down.
-  stopMjpegServer(s)
-  await stopSession(s)
-
-  // Restarting drops whatever the session was started with (frame size, and
-  // the screen-awake settings that a long automation depends on), so carry
-  // the previous options over and let the audio ones win.
+  // Only the audio options are sent: startSession() inherits the others when
+  // its turn comes, even from a dropped session, so a restart queued ahead of
+  // this one keeps its settings. Passing this tool's use also forces an audio
+  // retry and leaves its own claim out of the refusal.
   const newSession = await startSession(s, {
-    ...session?.options,
-    ...options,
+    audioSource: options.audioSource ?? "output",
+    audioDup: options.audioDup ?? false,
     audio: true,
-  })
+  }, kind)
 
-  if (wasMjpegRunning) {
-    const url = await startMjpegServer(s, mjpegPort)
-    if (hadViewer) {
-      await startStreamViewer(s, url)
-    }
-  }
-
-  return { session: newSession, sessionRestarted: true }
+  return { session: newSession, sessionRestarted: newSession !== session }
 }
 
 function deviceMuted(audioSource: AudioSourceName, audioDup: boolean): boolean {

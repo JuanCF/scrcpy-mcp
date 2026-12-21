@@ -181,10 +181,10 @@ If you need to configure custom options (such as pointing to a non-standard `scr
 | `stop_session` | Stop the scrcpy session. Tools fall back to ADB. |
 | `version` | Report which scrcpy-server version the session pushes and where that version was resolved from. |
 
-`start_session` options:
+`start_session` options left out keep the running session's current values. The defaults below apply only when no session is active. To return to the defaults, call `stop_session` and then `start_session`.
 
-| Option | Default | Description |
-|--------|---------|-------------|
+| Option | Default for a new session | Description |
+|--------|---------------------------|-------------|
 | `maxSize` | `1024` | Max video frame dimension in pixels |
 | `maxFps` | `30` | Max frames per second |
 | `audio` | `false` | Capture audio (see the heads-up below) |
@@ -192,6 +192,8 @@ If you need to configure custom options (such as pointing to a non-standard `scr
 | `audioDup` | `false` | Keep device playback audible with `audioSource: "playback"` (Android 13+) |
 | `stayAwake` | `false` | Keep the device on for the whole session (scrcpy `--stay-awake`). Applies **only while the device is plugged in**. |
 | `screenOffTimeout` | (device setting) | Screen-off timeout **in seconds** for the whole session (scrcpy `--screen-off-timeout`). Works on battery too. Needs scrcpy 2.5+. |
+
+If a changed option would restart a session whose audio is being recorded, streamed or captured, `start_session` returns an error and leaves the session running. Stop the recording with `audio_record_stop` or the stream with `stop_audio_stream`, or wait for an audio clip to finish, before retrying. A plain `start_session` with no changed options still reuses the session without interrupting its audio.
 
 Both screen-awake options are temporary: scrcpy restores the device's original
 values when the session ends, including when a tool restarts the session to

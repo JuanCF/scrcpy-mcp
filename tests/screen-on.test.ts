@@ -53,11 +53,11 @@ function storeSession() {
   const session = {
     serial: SERIAL,
     scid: 1,
+    port: null,
     controlSocket,
     videoSocket: null,
     audioSocket: null,
     videoProcess: null,
-    viewerProcess: null,
   } as unknown as ScrcpySession
   __storeSessionForTests(session)
   return { controlSocket, writes }

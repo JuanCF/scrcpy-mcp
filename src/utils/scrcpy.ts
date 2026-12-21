@@ -10,7 +10,6 @@ import { createSpsScanner, FrameSize } from "./h264.js"
 import { createPacketReader, PacketLayout } from "./packets.js"
 import {
   ADB_PATH,
-  SCRCPY_SERVER_PORT,
   SCRCPY_SERVER_PATH_LOCAL,
   SCRCPY_SERVER_VERSION,
   SCRCPY_LAUNCHER_PATH_LOCAL,
@@ -58,7 +57,12 @@ import {
   AUDIO_STREAM_CONFIG_ERROR,
   AUDIO_HEADER_TIMEOUT_MS,
 } from "./constants.js"
-import { startAudioHub, stopAudioHub } from "./audio.js"
+import {
+  startAudioHub,
+  stopAudioHub,
+  listAudioUsers,
+  type AudioSinkKind,
+} from "./audio.js"
 
 export function serializeInjectKeycode(
   action: number,
@@ -529,6 +533,8 @@ export interface ScrcpySessionOptions {
 export interface ScrcpySession {
   serial: string
   scid: number
+  /** The host TCP forwarding adb allocated for this session, cleared when removed. */
+  port: number | null
   controlSocket: net.Socket | null
   videoSocket: net.Socket | null
   audioSocket: net.Socket | null
@@ -557,7 +563,6 @@ export interface ScrcpySession {
   clipboardContent: string | null
   /** The options this session was started with, so restarts can preserve them. */
   options: ScrcpySessionOptions
-  viewerProcess: ChildProcess | null  // the native scrcpy viewer window, if open
   /**
    * When the last message that can change the screen was sent, or the first
    * frame after a rotation arrived (ms epoch).
@@ -1297,6 +1302,10 @@ export function __storeSessionForTests(session: ScrcpySession): void {
   sessions.set(session.serial, session)
 }
 
+export function __deleteSessionForTests(serial: string): void {
+  sessions.delete(serial)
+}
+
 export function __resetScrcpyDetectionCachesForTests(): void {
   cachedScrcpyVersion = null
   cachedScrcpyInstall = null
@@ -1376,13 +1385,18 @@ export async function pushScrcpyServer(serial: string, serverPath: string): Prom
 
 export async function setupPortForwarding(
   serial: string,
-  port: number,
   scid: number
-): Promise<void> {
+): Promise<number> {
   const socketName = getSocketName(scid)
-  await execAdb(
-    ["-s", serial, "forward", `tcp:${port}`, `localabstract:${socketName}`]
+  const { stdout } = await execAdb(
+    ["-s", serial, "forward", "tcp:0", `localabstract:${socketName}`]
   )
+  const output = stdout.trim()
+  const port = Number(output)
+  if (!/^\d+$/.test(output) || port < 1 || port > 65535) {
+    throw new Error(`adb forward did not return a valid TCP port: ${JSON.stringify(stdout)}`)
+  }
+  return port
 }
 
 export async function removePortForwarding(serial: string, port: number): Promise<void> {
@@ -2053,6 +2067,31 @@ const SESSION_OPTION_DEFAULTS: ScrcpySessionOptions = {
   stayAwake: false,
 }
 
+function mergeSessionOptions(
+  ...sources: Array<ScrcpySessionOptions | undefined>
+): ScrcpySessionOptions {
+  const merged = { ...SESSION_OPTION_DEFAULTS }
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source ?? {})) {
+      if (value !== undefined) Object.assign(merged, { [key]: value })
+    }
+  }
+  return merged
+}
+
+function audioRestartRefusal(serial: string, users: string[]): Error {
+  const descriptions = users.map((user) => {
+    if (user === "recording") return "recording (stop it with audio_record_stop)"
+    if (user === "playback") return "audio stream (stop it with stop_audio_stream)"
+    if (user === "clip") return "clip capture (wait for the clip to finish)"
+    return `${user} (stop that audio use before restarting)`
+  })
+  return new Error(
+    `Cannot restart the scrcpy session for ${serial} while audio is in use: ` +
+      `${descriptions.join("; ")}.`
+  )
+}
+
 // An option left undefined in the request is "don't care" and never forces a
 // restart — that's what lets startSession(s) reuse whatever is running.
 function sessionOptionsMatch(
@@ -2142,9 +2181,8 @@ async function launchAndConnect(
 ): Promise<LaunchedServer> {
   await pushScrcpyServer(s, serverPath)
 
-  const port = SCRCPY_SERVER_PORT
   const scid = generateScid()
-  await setupPortForwarding(s, port, scid)
+  const port = await setupPortForwarding(s, scid)
 
   let serverProcess: ScrcpyServerProcess
   try {
@@ -2205,16 +2243,45 @@ async function launchAndConnect(
 }
 
 const pendingStarts = new Set<Promise<ScrcpySession>>()
+const sessionQueues = new Map<string, Promise<void>>()
 let refusingStarts = false
+
+function queueSessionOperation<T>(serial: string, operation: () => Promise<T>): Promise<T> {
+  const previous = sessionQueues.get(serial) ?? Promise.resolve()
+  const result = previous.then(operation)
+  const settled = result.then(() => undefined, () => undefined)
+  sessionQueues.set(serial, settled)
+  void settled.then(() => {
+    if (sessionQueues.get(serial) === settled) sessionQueues.delete(serial)
+  })
+  return result
+}
+
+type SessionLauncher = (
+  serial: string,
+  options: ScrcpySessionOptions,
+  serverPath: string
+) => Promise<ScrcpySession>
+
+let launchSessionImpl: SessionLauncher = launchSession
+
+/** Replaces only launching and connecting; session reuse and teardown still run. */
+export function __setSessionLaunchForTests(launch: SessionLauncher | null): void {
+  launchSessionImpl = launch ?? launchSession
+}
 
 export function startSession(
   serial: string,
-  options: ScrcpySessionOptions = {}
+  options: ScrcpySessionOptions = {},
+  audioUser?: AudioSinkKind
 ): Promise<ScrcpySession> {
   if (refusingStarts) {
     return Promise.reject(new Error("The server is shutting down"))
   }
-  const start = openSession(serial, options)
+  const start = resolveSerial(serial).then((s) => queueSessionOperation(s, () => {
+    if (refusingStarts) throw new Error("The server is shutting down")
+    return openSession(s, options, audioUser)
+  }))
   pendingStarts.add(start)
   const settle = () => {
     pendingStarts.delete(start)
@@ -2224,8 +2291,9 @@ export function startSession(
 }
 
 async function openSession(
-  serial: string,
-  options: ScrcpySessionOptions
+  s: string,
+  options: ScrcpySessionOptions,
+  audioUser?: AudioSinkKind
 ): Promise<ScrcpySession> {
   const serverPath = findScrcpyServer()
   if (!serverPath) {
@@ -2234,23 +2302,45 @@ async function openSession(
     )
   }
 
-  const s = await resolveSerial(serial)
+  const existing = sessions.get(s)
+  const existingActive = existing !== undefined && hasActiveSession(s)
+  // Audio tools keep a dropped session's options too, so a long automation
+  // keeps its frame size and screen-awake settings. They are read here, in the
+  // queue, so a restart queued ahead of this one is not undone.
+  const inherited = existing && (existingActive || audioUser !== undefined)
+    ? existing.options
+    : undefined
+  const wanted = mergeSessionOptions(inherited, options)
 
-  if (hasActiveSession(s)) {
-    const existing = sessions.get(s)!
-    if (sessionOptionsMatch(existing.options, options)) {
-      return existing
-    }
-    // The caller asked for something the running session does not have (e.g.
-    // audio on a video-only session, or a different stayAwake) — restart so
-    // the requested options actually take effect.
-    await stopSession(s)
+  if (existing && existingActive) {
+    const optionsMatch = sessionOptionsMatch(existing.options, wanted)
+    const audioReady = audioUser === undefined || existing.audioAvailable
+    if (optionsMatch && audioReady) return existing
+  }
+  if (existing) {
+    // A dropped control socket does not end the audio stream, so a session
+    // that looks inactive can still be feeding a recording.
+    const users = listAudioUsers(s, audioUser)
+    if (users.length > 0) throw audioRestartRefusal(s, users)
+
+    // A caller asked for different options, or the old connection dropped.
+    // Either way its host and device resources must be released before the
+    // replacement starts.
+    await closeSession(s, existing)
   }
 
+  return launchSessionImpl(s, wanted, serverPath)
+}
+
+async function launchSession(
+  s: string,
+  wanted: ScrcpySessionOptions,
+  serverPath: string
+): Promise<ScrcpySession> {
   const useLauncher = launcherEnabled() && await pushLauncher(s)
   let launched: LaunchedServer
   try {
-    launched = await launchAndConnect(s, serverPath, options, useLauncher ? "launcher" : "direct")
+    launched = await launchAndConnect(s, serverPath, wanted, useLauncher ? "launcher" : "direct")
   } catch (err) {
     if (!(err instanceof LaunchError && err.launcherFailed)) {
       throw err
@@ -2259,7 +2349,7 @@ async function openSession(
       `[scrcpy] The launcher did not start the server on ${s}, retrying without it:`,
       err.message
     )
-    launched = await launchAndConnect(s, serverPath, options, "direct")
+    launched = await launchAndConnect(s, serverPath, wanted, "direct")
   }
   const { port, scid, serverProcess, socket, launch } = launched
   const version = detectScrcpyVersion()
@@ -2271,7 +2361,7 @@ async function openSession(
     // video, then audio, then control. It only sends device metadata AFTER all
     // sockets have been accepted. So we must connect every requested socket
     // before attempting to read the metadata from the video socket.
-    if (options.audio) {
+    if (wanted.audio) {
       let lastAudioError: Error | null = null
       const audioConnectDeadline = Date.now() + 5000
       while (Date.now() < audioConnectDeadline) {
@@ -2427,12 +2517,13 @@ async function openSession(
       `[scrcpy] Frame size ${frameSize.width}x${frameSize.height}, native size ` +
         `${nativeSize.width}x${nativeSize.height}` +
         (videoAvailable ? "" : " (video unavailable)") +
-        (audioAvailable ? " (audio raw)" : options.audio ? " (audio unavailable)" : "")
+        (audioAvailable ? " (audio raw)" : wanted.audio ? " (audio unavailable)" : "")
     )
 
     session = {
       serial: s,
       scid,
+      port,
       controlSocket,
       videoSocket: videoAvailable ? socket : null,
       audioSocket: audioAvailable ? audioSocket : null,
@@ -2444,8 +2535,7 @@ async function openSession(
       audioAvailable,
       audioCodec,
       clipboardContent: null,
-      options,
-      viewerProcess: null,
+      options: wanted,
       networkTransport,
     }
 
@@ -2500,6 +2590,9 @@ async function openSession(
 
     return currentSession
   } catch (err) {
+    // A stored session may already have been closed by stopAllSessions(),
+    // which removed its forwarding; adb may have given that port out since.
+    let ownPort: number | null = port
     if (session) {
       if (session.videoProcess) {
         const decoder = session.videoProcess
@@ -2508,12 +2601,16 @@ async function openSession(
       }
       session.controlSocket?.destroy()
       if (sessions.get(s) === session) sessions.delete(s)
+      ownPort = session.port
+      session.port = null
     }
     socket.destroy()
     audioSocket?.destroy()
     stopAudioHub(s)
+    // Removing the forwarding is quick even when the device is slow, so it is
+    // done before killServer and not left behind if the client kills us.
+    if (ownPort !== null) await removePortForwarding(s, ownPort)
     await killServer(s, scid)
-    await removePortForwarding(s, port)
     throw err
   }
 }
@@ -2543,15 +2640,14 @@ export function stopDecoder(proc: ChildProcess, graceMs = DECODER_STOP_GRACE_MS)
   proc.kill()
 }
 
-export async function stopSession(serial: string): Promise<void> {
+export async function stopSession(serial: string): Promise<boolean> {
   const s = await resolveSerial(serial)
-  const session = sessions.get(s)
-
-  if (!session) {
-    return
-  }
-
-  await closeSession(s, session)
+  return queueSessionOperation(s, async () => {
+    const session = sessions.get(s)
+    if (!session) return false
+    await closeSession(s, session)
+    return true
+  })
 }
 
 /**
@@ -2613,16 +2709,13 @@ export async function closeSession(s: string, session: ScrcpySession): Promise<v
 
   stopAudioHub(s)
 
-  if (session.viewerProcess && !session.viewerProcess.killed) {
-    session.viewerProcess.kill()
-  }
-  session.viewerProcess = null
-
   // The forwarding lives in the host's adb server, so removing it is quick
   // even when the device is slow to answer; done first, it is not left behind
-  // when the client kills this process mid-shutdown. Claude Code sends SIGKILL
-  // 0.5 s after SIGINT, and over Wi-Fi killServer alone takes longer.
-  await removePortForwarding(s, SCRCPY_SERVER_PORT)
+  // when the client kills this process mid-shutdown. Clear the port before the
+  // await so a second close cannot remove a port adb has since reused.
+  const port = session.port
+  session.port = null
+  if (port !== null) await removePortForwarding(s, port)
 
   await killServer(s, session.scid)
 

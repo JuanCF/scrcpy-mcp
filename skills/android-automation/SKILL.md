@@ -15,6 +15,8 @@ Call `start_session` before a task of more than a step or two. With a session, s
 
 The device allows one screen encoder at a time. `start_video_stream` reuses the session (starting one if needed) and serves it as MJPEG; never start a second scrcpy client or viewer against the same device. Call `stop_session` when done.
 
+Options left out of `start_session` keep the running session's values; defaults apply only to a new session. A changed option cannot restart a session while its audio is being recorded, streamed or captured: let the current audio use finish, or stop it with the matching audio stop tool. `stop_session` followed by `start_session` gives a new session with the defaults.
+
 ## Coordinates: use ui_find_element, not the screenshot
 
 `tap`, `swipe`, `long_press`, `drag_drop` and `scroll` take **native display coordinates**, the same space as the `bounds`, `tapX` and `tapY` that `ui_dump` and `ui_find_element` return. Pass them straight through; the tools do any scaling themselves.

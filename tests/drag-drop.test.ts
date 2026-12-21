@@ -65,11 +65,11 @@ function storeSession() {
   const session = {
     serial: SERIAL,
     scid: 1,
+    port: null,
     controlSocket,
     videoSocket: null,
     audioSocket: null,
     videoProcess: null,
-    viewerProcess: null,
     screenSize: { width: 720, height: 1600 },
     frameSize: { width: 360, height: 800 },
   } as unknown as ScrcpySession

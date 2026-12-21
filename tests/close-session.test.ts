@@ -20,7 +20,11 @@ const { closeSession, getSession, serverKillCommand, __storeSessionForTests } =
 type Session = Parameters<typeof closeSession>[1]
 
 const SERIAL = "192.168.68.132:5555"
-const fakeSession = (scid: number) => ({ serial: SERIAL, scid } as unknown as Session)
+const fakeSession = (scid: number) => ({
+  serial: SERIAL,
+  scid,
+  port: 27183,
+} as unknown as Session)
 
 describe("closeSession", () => {
   beforeEach(() => {

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import http from "http"
+import net from "net"
 
 const FRAME = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from("test frame"), Buffer.from([0xff, 0xd9])])
 
@@ -117,6 +118,61 @@ describe("MJPEG server", () => {
     const later = await firstFrame(url)
     expect(later.type).toContain("multipart/x-mixed-replace")
     expect(later.body.toString("latin1")).toContain(`Content-Length: ${FRAME.length}`)
+  })
+
+  function accepts(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const socket = net.connect(port, "127.0.0.1")
+      socket.once("connect", () => {
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once("error", () => resolve(false))
+    })
+  }
+
+  // Ports the OS hands out are free; holding both open until each is known
+  // keeps the two different.
+  async function freePorts(count: number): Promise<number[]> {
+    const holders = await Promise.all(Array.from({ length: count }, () =>
+      new Promise<net.Server>((resolve, reject) => {
+        const holder = net.createServer()
+        holder.once("error", reject)
+        holder.listen(0, "127.0.0.1", () => resolve(holder))
+      })))
+    const ports = holders.map((holder) => (holder.address() as net.AddressInfo).port)
+    await Promise.all(holders.map((holder) =>
+      new Promise<void>((resolve) => holder.close(() => resolve()))))
+    return ports
+  }
+
+  // Another process can take a port between freePorts() and the bind, so a
+  // bind that finds it taken is retried with fresh ports.
+  async function overlappingStarts(): Promise<[number, number]> {
+    for (let attempt = 1; ; attempt++) {
+      const [first, second] = await freePorts(2)
+      const results = await Promise.allSettled([
+        startMjpegServer(serial, first),
+        startMjpegServer(serial, second),
+      ])
+      const errors = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason as NodeJS.ErrnoException] : [])
+      if (errors.length === 0) return [first, second]
+      stopMjpegServer(serial)
+      const other = errors.find((error) => error.code !== "EADDRINUSE")
+      if (other) throw other
+      if (attempt === 5) throw errors[0]
+    }
+  }
+
+  it("leaves only one server listening when two starts overlap", async () => {
+    const [first, second] = await overlappingStarts()
+
+    const listening = [await accepts(first), await accepts(second)]
+    expect(listening.filter(Boolean)).toHaveLength(1)
+
+    stopMjpegServer(serial)
+    expect([await accepts(first), await accepts(second)]).toEqual([false, false])
   })
 
   function statusFor(url: string, host: string): Promise<number> {

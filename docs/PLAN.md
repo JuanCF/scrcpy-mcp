@@ -593,7 +593,8 @@ This is the **core module** of the project. It manages the scrcpy-server process
 start_session():
   1. Locate scrcpy-server binary (SCRCPY_SERVER_PATH or bundled)
   2. Push scrcpy-server to device: adb push scrcpy-server /data/local/tmp/scrcpy-server.jar
-  3. Set up port forwarding: adb forward tcp:<port> localabstract:scrcpy
+  3. Ask adb for a free host port: adb forward tcp:0 localabstract:scrcpy_<scid>
+     Read the allocated port from adb's output and keep it on this session
   4. Start server on device: adb shell CLASSPATH=/data/local/tmp/scrcpy-server.jar \
        app_process / com.genymobile.scrcpy.Server <version> \
        tunnel_forward=true control=true audio=false clipboard_autosync=false \
@@ -609,8 +610,8 @@ start_session():
 stop_session():
   1. Close control socket
   2. Kill ffmpeg process
-  3. Kill scrcpy-server on device
-  4. Remove port forwarding
+  3. Clear the session's stored port and remove only that port's forwarding
+  4. Kill scrcpy-server on device
   5. Clean up session from Map
 ```
 
@@ -620,6 +621,7 @@ stop_session():
 interface ScrcpySession {
   serial: string;
   scid: number;                    // scrcpy session identifier
+  port: number | null;             // Host forwarding allocated by adb; null once removed
   controlSocket: net.Socket;       // TCP socket for sending control messages
   videoSocket: net.Socket | null;  // TCP socket receiving H.264 video
   videoProcess: ChildProcess | null; // ffmpeg decoding H.264 → JPEG frames
@@ -627,7 +629,6 @@ interface ScrcpySession {
   screenSize: { width: number; height: number };  // NATIVE display resolution (from wm size), in the current orientation
   frameSize: { width: number; height: number };   // Downscaled encoder frame size; follows rotation (tracked from the H.264 SPS)
   clipboardContent: string | null; // Cached clipboard value from device
-  viewerProcess: ChildProcess | null; // ffplay MJPEG viewer window, if open
 }
 ```
 
@@ -728,11 +729,11 @@ export function registerSessionTools(server: McpServer) {
 
   server.registerTool("start_session", {
     title: "Start scrcpy Session",
-    description: "Start a scrcpy session for fast input control and screenshots. When a session is active, tap/swipe/text/screenshot are 10-50x faster. If scrcpy is not installed, tools still work via ADB fallback.",
+    description: "Start a scrcpy session for fast input control and screenshots. Options left out keep the running session's values; defaults apply only to a new session. A restart is refused while audio is in use. If scrcpy is not installed, tools still work via ADB fallback.",
     inputSchema: z.object({
       serial: z.string().optional().describe("Device serial number"),
-      maxSize: z.number().optional().default(1024).describe("Max screen dimension in pixels (default 1024)"),
-      maxFps: z.number().optional().default(30).describe("Max frames per second (default 30)"),
+      maxSize: z.number().optional().describe("Max screen dimension in pixels (default 1024 for a new session)"),
+      maxFps: z.number().optional().describe("Max frames per second (default 30 for a new session)"),
     }),
   }, async ({ serial, maxSize, maxFps }) => {
     const s = await resolveSerial(serial);
@@ -879,7 +880,7 @@ Video streaming lets users watch the device screen in real-time while MCP contro
 - `start_video_stream` — starts an HTTP MJPEG server on the host, begins streaming JPEG frames from the scrcpy frame buffer, and opens an ffplay viewer window. Auto-starts a scrcpy session if none is active.
 - `stop_video_stream` — stops the MJPEG server and kills the ffplay viewer process.
 
-The viewer consumes the MJPEG stream over HTTP directly (not raw H.264), avoiding timestamp issues and the single-encoder constraint — the same session's video frames serve screenshots, MJPEG clients, and the viewer window simultaneously.
+The viewer consumes the MJPEG stream over HTTP directly (not raw H.264), avoiding timestamp issues and the single-encoder constraint — the same session's video frames serve screenshots, MJPEG clients, and the viewer window simultaneously. The MJPEG server entry owns the ffplay process: restarting or replacing a session leaves the window open, while starting or stopping the stream replaces or closes it even without a session.
 
 On some X11 servers (notably virtual/VM displays), SDL2 picks a broken GLX visual that prevents the ffplay window from appearing. The viewer resolves the display's default visual ID via `xdpyinfo` and sets `SDL_VIDEO_X11_VISUALID` to work around this.
 

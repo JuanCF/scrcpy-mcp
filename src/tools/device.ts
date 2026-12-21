@@ -357,12 +357,10 @@ export function registerDeviceTools(server: McpServer) {
         const address = `${ip}:${port}`;
 
         // The restart would cut the session off; stopping it first restores the
-        // settings it changed and frees its port forwarding.
-        if (getSession(s) !== undefined) {
-          await stopSession(s);
-          stopMjpegServer(s);
-          sessionStopped = true;
-        }
+        // settings it changed and frees its port forwarding. Waiting on the
+        // per-device queue also catches a session that is still starting.
+        sessionStopped = await stopSession(s);
+        if (sessionStopped) stopMjpegServer(s);
 
         await execAdb(["-s", s, "tcpip", String(port)], 10000);
         // Let USB come back before returning, so the device does not vanish
