@@ -63,17 +63,22 @@ describe("Input Tools Integration", () => {
     })
 
     it("should hold longer than the device's long-press time without a duration", async () => {
+      const readStart = Date.now()
       const setting = await callTool("shell_exec", {
-        command: "settings get secure long_press_timeout",
+        command: "settings get secure long_press_timeout 2>/dev/null",
       })
+      const readTime = Date.now() - readStart
       expect(setting.isError, "shell_exec failed").toBeFalsy()
       const { output } = setting.structuredContent as { output: string }
       const timeout = Number(output.trim())
       const expectedHold = Number.isFinite(timeout) && timeout > 0 ? timeout + 100 : 600
+      // long_press gives up on the setting after 2 s and holds for 600 ms instead.
+      const expectedHolds = readTime >= 2000 ? [expectedHold, 600] : [expectedHold]
 
       expectActionOk(await callTool("app_start", { packageName: "com.android.settings" }))
       const { message } = expectActionOk(await callTool("long_press", { x: 500, y: 500 }))
-      expect(message).toContain(`for ${expectedHold}ms`)
+      const hold = Number(/for (\d+)ms/.exec(message)?.[1])
+      expect(expectedHolds, message).toContain(hold)
     })
   })
 
