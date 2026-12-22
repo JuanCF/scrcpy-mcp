@@ -202,6 +202,54 @@ export async function getAvailableBytes(dir: string): Promise<number> {
   }
 }
 
+async function checkRecordingPath(outputPath: string): Promise<string> {
+  const outputDir = path.dirname(outputPath)
+  let parent: fs.Stats
+  try {
+    parent = await fs.promises.stat(outputDir)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === "ENOENT") {
+      throw new Error(`Recording folder ${outputDir} does not exist.`, { cause: err })
+    }
+    throw new Error(
+      `Cannot access recording folder ${outputDir}: ${(err as Error).message}`,
+      { cause: err }
+    )
+  }
+  if (!parent.isDirectory()) {
+    throw new Error(`Recording parent ${outputDir} is not a directory.`)
+  }
+  try {
+    await fs.promises.access(outputDir, fs.constants.W_OK)
+  } catch {
+    throw new Error(`Recording folder ${outputDir} is not writable.`)
+  }
+
+  let existing: fs.Stats | null = null
+  try {
+    existing = await fs.promises.stat(outputPath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new Error(
+        `Cannot access recording path ${outputPath}: ${(err as Error).message}`,
+        { cause: err }
+      )
+    }
+  }
+  if (existing?.isDirectory()) {
+    throw new Error(`Recording path ${outputPath} is a folder.`)
+  }
+  if (existing) {
+    try {
+      await fs.promises.access(outputPath, fs.constants.W_OK)
+    } catch {
+      throw new Error(`Recording file ${outputPath} is not writable.`)
+    }
+  }
+  return outputDir
+}
+
 const audioSourceEnum = z.enum([
   "output",
   "playback",
@@ -225,8 +273,8 @@ export function registerAudioTools(server: McpServer): void {
       description: "Start recording device audio to a file on the host, stopped automatically after maxDuration seconds (default 300). Requires Android 11+. The default source, REMOTE_SUBMIX, MUTES the device's speakers while recording; audioSource='playback' with audioDup=true (Android 13+) keeps the device audible. Restarts the scrcpy session if it was started without audio.",
       inputSchema: {
         serial: z.string().optional().describe("Device serial number"),
-        localPath: z.string().optional().describe("Host path for the recording (default ./scrcpy-mcp-audio-<timestamp>.wav)"),
-        format: z.enum(["wav", "opus"]).optional().default("wav").describe("Recording format: wav (default) or opus"),
+        localPath: z.string().optional().describe("Host path for the recording; the parent folder must already exist and be writable. Returned as an absolute path (default ./scrcpy-mcp-audio-<timestamp>.wav)"),
+        format: z.enum(["wav", "opus"]).optional().default("wav").describe("Recording content format: wav (default) or opus (Ogg Opus). This, not the filename extension, decides the content"),
         maxDuration: z.number().int().positive().max(3600).optional().default(300).describe("Maximum recording duration in seconds (default 300)"),
         audioSource: audioSourceSchema.describe("Audio source"),
         audioDup: z.boolean().optional().default(false).describe("Keep device playback audible when using playback source (Android 13+)"),
@@ -278,6 +326,9 @@ export function registerAudioTools(server: McpServer): void {
         }
         claimed = s
 
+        const outputPath = path.resolve(localPath ?? defaultRecordingPath(format))
+        const outputDir = await checkRecordingPath(outputPath)
+
         const { session, sessionRestarted } = await ensureAudioSession(s, "recording", {
           audioSource,
           audioDup,
@@ -296,9 +347,7 @@ export function registerAudioTools(server: McpServer): void {
           }
         }
 
-        const outputPath = localPath ?? defaultRecordingPath(format)
         const requiredBytes = recordingBudgetBytes(maxDuration, format)
-        const outputDir = path.resolve(path.dirname(outputPath))
         const availableBytes = await getAvailableBytes(outputDir)
         if (availableBytes < requiredBytes) {
           return {

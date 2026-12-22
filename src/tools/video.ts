@@ -37,6 +37,18 @@ export function registerVideoTools(server: McpServer): void {
         if (!session || !hasActiveSession(s)) {
           session = await startSession(s)
         }
+        if (!session.videoAvailable) {
+          throw new Error(
+            "The scrcpy session has no video, possibly because the device has no usable " +
+            "H.264 encoder. Use screenshot instead."
+          )
+        }
+        if (!session.videoProcess) {
+          throw new Error(
+            "The video decoder (ffmpeg) is not running. Call stop_session, then " +
+            "start_video_stream again to use a fresh session."
+          )
+        }
         const url = await startMjpegServer(s, port)
 
         const viewer = await startStreamViewer(s, url)

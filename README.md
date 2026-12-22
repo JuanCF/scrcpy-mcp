@@ -230,6 +230,8 @@ Where the device's sound ends up depends on `audioSource` and `audioDup` (sessio
 | `audio_record_stop` | Stop the recording and finalise the host-side file. |
 | `audio_capture` | Capture a bounded clip of device audio and return it as an audio content block. Restarts the scrcpy session if needed. `durationSeconds` defaults to 5 (integer, max 30; a 5s default becomes 2.5s when ffmpeg has no libopus and the WAV fallback is used). `audioSource`/`audioDup` default to the running audio session's settings, so a clip can be taken during a recording or stream without interrupting it. |
 
+For `audio_record_start`, the parent folder of `localPath` must already exist and be writable, and the returned path is absolute. `format`, not the filename extension, decides the content: `wav` is always RIFF/WAV and `opus` is always Ogg Opus, even when the name ends in `.wav`, `.webm` or `.mka`.
+
 ### Device Management
 
 
@@ -351,6 +353,9 @@ Some Samsung firmwares abort the scrcpy server when its command line is long ([G
 
 **Screenshots are slow (~500ms)**
 Start a scrcpy session with `start_session` to enable the fast video stream path. Requires scrcpy and ffmpeg.
+
+**`start_video_stream` says the session has no video**
+The device did not provide an H.264 stream, for example because it has no usable encoder. Use `screenshot`, which can still capture through `adb screencap`. If the error instead says the ffmpeg decoder is not running, call `stop_session` and then `start_video_stream` again to use a fresh session.
 
 **`expand_notifications` / `expand_settings` / `collapse_panels` fail**
 These tools require an active scrcpy session. Run `start_session` first.

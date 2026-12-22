@@ -269,17 +269,15 @@ describe("AudioHub", () => {
     expect(listAudioSinks("test-device")).toEqual([])
   })
 
-  it("keeps the socket paused until the first sink attaches", () => {
+  it("resumes the socket as soon as the hub starts", () => {
     startAudioHub("test-device", socket)
-    expect(socket.resume).not.toHaveBeenCalled()
+    expect(socket.resume).toHaveBeenCalledTimes(1)
 
     attachAudioSink("test-device", {
       id: "a",
       write: () => {},
       end: () => {},
     })
-    expect(socket.resume).toHaveBeenCalledTimes(1)
-
     attachAudioSink("test-device", {
       id: "b",
       write: () => {},
@@ -288,18 +286,103 @@ describe("AudioHub", () => {
     expect(socket.resume).toHaveBeenCalledTimes(1)
   })
 
-  it("flushes the header-overflow bytes into the first sink", () => {
-    const initial = Buffer.from("first-pcm")
+  it("drops the header overflow and audio that arrive with no sink", () => {
     const received: Buffer[] = []
-    startAudioHub("test-device", socket, initial)
-    expect(received).toEqual([])
+    startAudioHub("test-device", socket, Buffer.from("old-overflow"))
+    socket.emit("data", Buffer.alloc(4))
 
     attachAudioSink("test-device", {
-      id: "a",
+      id: "sink",
       write: (chunk) => received.push(chunk),
       end: () => {},
     })
-    expect(received).toEqual([initial])
+    socket.emit("data", Buffer.from("live"))
+
+    expect(Buffer.concat(received).toString()).toBe("live")
+  })
+
+  it("keeps packet framing when the overflow ends inside a packet header", () => {
+    const received: Buffer[] = []
+    const packet = (pcm: string) => {
+      const header = Buffer.alloc(12)
+      header.writeUInt32BE(pcm.length, 8)
+      return Buffer.concat([header, Buffer.from(pcm)])
+    }
+    const idle = packet("idle")
+    startAudioHub("test-device", socket, idle.subarray(0, 5), "v4")
+    socket.emit("data", idle.subarray(5))
+
+    attachAudioSink("test-device", {
+      id: "sink",
+      write: (chunk) => received.push(chunk),
+      end: () => {},
+    })
+    const live = packet("live")
+    socket.emit("data", live.subarray(0, 7))
+    socket.emit("data", live.subarray(7))
+
+    expect(Buffer.concat(received).toString()).toBe("live")
+  })
+
+  it.each([1, 2, 3, 4])(
+    "starts a sink at the next whole sample after %i PCM bytes",
+    (bytesBeforeJoin) => {
+      const received: Buffer[] = []
+      const prefix = Buffer.from([0xf0, 0xf1, 0xf2, 0xf3]).subarray(0, bytesBeforeJoin)
+      const next = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7])
+      startAudioHub("test-device", socket)
+      socket.emit("data", prefix)
+
+      attachAudioSink("test-device", {
+        id: "sink",
+        write: (chunk) => received.push(chunk),
+        end: () => {},
+      })
+      socket.emit("data", next)
+
+      const skip = (4 - (bytesBeforeJoin % 4)) % 4
+      expect(Buffer.concat(received)).toEqual(next.subarray(skip))
+    }
+  )
+
+  it("aligns a sink when the bytes to skip span two chunks", () => {
+    const received: Buffer[] = []
+    startAudioHub("test-device", socket)
+    socket.emit("data", Buffer.from([0xaa]))
+    attachAudioSink("test-device", {
+      id: "sink",
+      write: (chunk) => received.push(chunk),
+      end: () => {},
+    })
+
+    socket.emit("data", Buffer.from([0xbb, 0xcc]))
+    socket.emit("data", Buffer.from([0xdd, 1, 2, 3, 4]))
+
+    expect(Buffer.concat(received)).toEqual(Buffer.from([1, 2, 3, 4]))
+  })
+
+  it("loses nothing in an attached sink when another sink joins", () => {
+    const existing: Buffer[] = []
+    const joining: Buffer[] = []
+    const beforeJoin = Buffer.from([0x10])
+    const afterJoin = Buffer.from([0x11, 0x12, 0x13, 0x14, 0x15])
+    startAudioHub("test-device", socket)
+    attachAudioSink("test-device", {
+      id: "existing",
+      write: (chunk) => existing.push(chunk),
+      end: () => {},
+    })
+    socket.emit("data", beforeJoin)
+
+    attachAudioSink("test-device", {
+      id: "joining",
+      write: (chunk) => joining.push(chunk),
+      end: () => {},
+    })
+    socket.emit("data", afterJoin)
+
+    expect(existing).toEqual([beforeJoin, afterJoin])
+    expect(Buffer.concat(joining)).toEqual(afterJoin.subarray(3))
   })
 
   it("notifies hub-stop listeners when the hub stops", () => {
@@ -513,6 +596,61 @@ describe("createRecordingSink failure reporting", () => {
     expect(sink.failure).toBeNull()
     expect(fs.statSync(outputPath).size).toBeGreaterThan(44)
     fs.rmSync(outputPath, { force: true })
+  })
+})
+
+describe("recording output format", () => {
+  const hasFfmpeg = probeBinary("ffmpeg") !== null
+  let tmpDir: string
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-recording-format-"))
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
+  async function record(outputPath: string, format: "wav" | "opus") {
+    const sink = createRecordingSink("test-serial", outputPath, format)
+    await sink.ready
+    sink.write(Buffer.alloc(Math.round(AUDIO_SAMPLE_RATE * 2 * 2 * 0.1)))
+    sink.end()
+    await sink.closed
+    expect(sink.failure).toBeNull()
+    return sink
+  }
+
+  function magic(outputPath: string): string {
+    return fs.readFileSync(outputPath).subarray(0, 4).toString("ascii")
+  }
+
+  it("writes WAV to a path with no extension", async () => {
+    if (!hasFfmpeg) return
+    const outputPath = path.join(tmpDir, "recording")
+    await record(outputPath, "wav")
+    expect(magic(outputPath)).toBe("RIFF")
+  })
+
+  it("writes Ogg Opus to a path ending in .wav", async () => {
+    if (!hasFfmpeg || !ffmpegHasLibopus()) return
+    const outputPath = path.join(tmpDir, "recording.wav")
+    await record(outputPath, "opus")
+    expect(magic(outputPath)).toBe("OggS")
+  })
+
+  it("writes WAV to a path ending in .opus", async () => {
+    if (!hasFfmpeg) return
+    const outputPath = path.join(tmpDir, "recording.opus")
+    await record(outputPath, "wav")
+    expect(magic(outputPath)).toBe("RIFF")
+  })
+
+  it.skipIf(process.platform === "win32")("writes a name with a colon", async () => {
+    if (!hasFfmpeg) return
+    const outputPath = path.join(tmpDir, "take:1.wav")
+    await record(outputPath, "wav")
+    expect(magic(outputPath)).toBe("RIFF")
   })
 })
 

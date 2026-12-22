@@ -22,15 +22,14 @@ export interface AudioSink {
 interface HubEntry {
   socket: net.Socket
   sinks: Map<string, AudioSink>
-  // Bytes that arrived before the first sink attached (the audio header
-  // overflow). Flushed into the first sink so a recording starts with the
-  // very first PCM chunk instead of whatever happens to arrive next.
-  pending: Buffer[]
+  sinkSkips: Map<string, number>
+  readonly sampleOffset: number
   onData: (chunk: Buffer) => void
   onError: (err: Error) => void
   onClose: () => void
 }
 
+const PCM_FRAME_BYTES = AUDIO_CHANNELS * AUDIO_BYTES_PER_SAMPLE
 const hubs = new Map<string, HubEntry>()
 
 const hubStopListeners = new Set<(serial: string) => void>()
@@ -46,7 +45,8 @@ export function onAudioHubStopped(listener: (serial: string) => void): () => voi
  * Fan the audio socket's PCM out to the attached sinks. With a layout, the
  * stream is framed (send_frame_meta=true) and the sinks get the packets'
  * payloads, as they arrive; without one, it is raw PCM and they get the chunks
- * as they come. Either way, what arrives while no sink is attached is dropped.
+ * as they come. The socket flows from the start, and audio that arrives while
+ * no sink is attached is dropped. A joining sink skips to the next stereo sample.
  */
 export function startAudioHub(
   serial: string,
@@ -57,15 +57,24 @@ export function startAudioHub(
   stopAudioHub(serial)
 
   const sinks = new Map<string, AudioSink>()
+  const sinkSkips = new Map<string, number>()
+  let sampleOffset = 0
 
   const deliver = (chunk: Buffer) => {
-    if (sinks.size === 0) return
+    sampleOffset = (sampleOffset + chunk.length) % PCM_FRAME_BYTES
     for (const [id, sink] of sinks) {
+      const skip = sinkSkips.get(id) ?? 0
+      if (skip >= chunk.length) {
+        sinkSkips.set(id, skip - chunk.length)
+        continue
+      }
+      if (skip > 0) sinkSkips.set(id, 0)
       try {
-        sink.write(chunk)
+        sink.write(skip > 0 ? chunk.subarray(skip) : chunk)
       } catch (err) {
         console.error(`[audio] Sink ${id} threw for ${serial}, detaching:`, err)
         sinks.delete(id)
+        sinkSkips.delete(id)
       }
     }
   }
@@ -84,17 +93,18 @@ export function startAudioHub(
   socket.on("error", onError)
   socket.on("close", onClose)
 
-  const pending: Buffer[] = []
-  if (initial && initial.length > 0) {
-    pending.push(initial)
-  }
+  hubs.set(serial, {
+    socket,
+    sinks,
+    sinkSkips,
+    get sampleOffset() { return sampleOffset },
+    onData,
+    onError,
+    onClose,
+  })
 
-  hubs.set(serial, { socket, sinks, pending, onData, onError, onClose })
-
-  // The socket stays paused until the first sink attaches: while paused the
-  // kernel buffers and TCP backpressure hold the stream, so no audio is lost
-  // and nothing grows unboundedly on the host. attachAudioSink flushes the
-  // pending bytes and resumes the flow.
+  if (initial && initial.length > 0) onData(initial)
+  socket.resume()
 }
 
 export function attachAudioSink(serial: string, sink: AudioSink): boolean {
@@ -103,15 +113,8 @@ export function attachAudioSink(serial: string, sink: AudioSink): boolean {
     console.error(`[audio] No audio hub for ${serial}; cannot attach sink ${sink.id}`)
     return false
   }
-  const isFirst = hub.sinks.size === 0
   hub.sinks.set(sink.id, sink)
-  if (isFirst) {
-    for (const chunk of hub.pending) {
-      hub.onData(chunk)
-    }
-    hub.pending = []
-    hub.socket.resume()
-  }
+  hub.sinkSkips.set(sink.id, (PCM_FRAME_BYTES - hub.sampleOffset) % PCM_FRAME_BYTES)
   return true
 }
 
@@ -121,6 +124,7 @@ export function detachAudioSink(serial: string, id: string): boolean {
   const sink = hub.sinks.get(id)
   if (!sink) return false
   hub.sinks.delete(id)
+  hub.sinkSkips.delete(id)
   try {
     sink.end()
   } catch (err) {
@@ -184,6 +188,7 @@ export function stopAudioHub(serial: string): void {
     }
   }
   hub.sinks.clear()
+  hub.sinkSkips.clear()
   hubs.delete(serial)
 
   // Tool-level bookkeeping (recordingSinks/playbackSinks in tools/audio.ts)
@@ -620,8 +625,8 @@ export function createRecordingSink(
   format: "wav" | "opus" = "wav"
 ): RecordingSink {
   const encoderArgs = format === "opus"
-    ? ["-c:a", "libopus", "-b:a", "96k"]
-    : ["-c:a", "pcm_s16le"]
+    ? ["-c:a", "libopus", "-b:a", "96k", "-f", "opus"]
+    : ["-c:a", "pcm_s16le", "-f", "wav"]
   const sink = Object.assign(createEncoderSink(serial, "recording", outputPath, encoderArgs), { format })
   liveRecordings.add(sink)
   void sink.closed.then(() => liveRecordings.delete(sink))
