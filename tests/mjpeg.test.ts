@@ -2,14 +2,17 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import http from "http"
 import net from "net"
 
-const FRAME = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from("test frame"), Buffer.from([0xff, 0xd9])])
+const frameState = vi.hoisted(() => ({ current: null as Buffer | null }))
 
-// The MJPEG server reads frames from the session; a fixed frame stands in.
+// The MJPEG server reads frames from the session.
 vi.mock("../src/utils/scrcpy.js", () => ({
-  getLatestFrame: () => FRAME,
+  getLatestFrame: () => frameState.current,
   getSession: () => undefined,
   onFrameSizeChange: () => () => {},
 }))
+
+const FRAME = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from("test frame"), Buffer.from([0xff, 0xd9])])
+frameState.current = FRAME
 
 const {
   isAllowedMjpegHost, parseViewerWindows, startMjpegServer, stopMjpegServer,
@@ -80,6 +83,8 @@ describe("MJPEG server", () => {
 
   afterEach(() => {
     stopMjpegServer(serial)
+    frameState.current = FRAME
+    vi.restoreAllMocks()
   })
 
   function firstFrame(url: string): Promise<{ type: string | undefined; body: Buffer }> {
@@ -198,5 +203,126 @@ describe("MJPEG server", () => {
     expect(await statusFor(url, `evil.example:${port}`)).toBe(403)
     expect(await statusFor(url, "localhost")).toBe(200)
     expect(await statusFor(url, `127.0.0.1:${port}`)).toBe(200)
+  })
+
+  const LARGE_FRAME_BYTES = 1024 * 1024
+
+  function largeFrame(value: number): Buffer {
+    const frame = Buffer.alloc(LARGE_FRAME_BYTES, value)
+    frame[0] = 0xff
+    frame[1] = 0xd8
+    frame[frame.length - 2] = 0xff
+    frame[frame.length - 1] = 0xd9
+    return frame
+  }
+
+  function captureServerResponses(): Set<http.ServerResponse> {
+    const responses = new Set<http.ServerResponse>()
+    const write = http.OutgoingMessage.prototype.write
+    vi.spyOn(http.OutgoingMessage.prototype, "write").mockImplementation(
+      function (this: http.ServerResponse, chunk: Buffer) {
+        responses.add(this)
+        return write.call(this, chunk)
+      }
+    )
+    return responses
+  }
+
+  async function pausedClient(port: number): Promise<net.Socket> {
+    const socket = net.connect(port, "127.0.0.1")
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", () => resolve())
+      socket.once("error", reject)
+    })
+    socket.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`)
+    socket.pause()
+    return socket
+  }
+
+  async function activeClient(url: string) {
+    const request = http.get(url)
+    request.on("error", () => {})
+    const response = await new Promise<http.IncomingMessage>((resolve) => {
+      request.once("response", resolve)
+    })
+    let body = Buffer.alloc(0)
+    response.on("data", (chunk: Buffer) => {
+      body = Buffer.concat([body, chunk])
+    })
+    return { request, response, body: () => body }
+  }
+
+  async function responseFor(
+    responses: Set<http.ServerResponse>,
+    client: net.Socket
+  ): Promise<http.ServerResponse> {
+    let found: http.ServerResponse | undefined
+    await vi.waitFor(() => {
+      found = Array.from(responses).find((res) => res.socket?.remotePort === client.localPort)
+      expect(found).toBeDefined()
+    })
+    return found!
+  }
+
+  function delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  it("bounds a stalled client's buffered data while another client gets new frames", async () => {
+    const responses = captureServerResponses()
+    frameState.current = largeFrame(0)
+    const [port] = await freePorts(1)
+    const url = await startMjpegServer(serial, port)
+    let stalled: net.Socket | undefined
+    let active: Awaited<ReturnType<typeof activeClient>> | undefined
+    try {
+      stalled = await pausedClient(port)
+      active = await activeClient(url)
+      const stalledResponse = await responseFor(responses, stalled)
+
+      const { body } = active
+      for (let value = 1; value <= 10; value++) {
+        const frame = largeFrame(value)
+        frameState.current = frame
+        // A client still taking one frame skips the next, so each has to arrive
+        // before the screen changes again.
+        await vi.waitFor(() => {
+          expect(body().includes(frame)).toBe(true)
+        }, { timeout: 2000 })
+      }
+
+      expect(stalledResponse.writableLength).toBeLessThanOrEqual(LARGE_FRAME_BYTES * 3)
+    } finally {
+      stalled?.destroy()
+      active?.request.destroy()
+      active?.response.destroy()
+    }
+  }, 25000)
+
+  it("sends the latest frame when a stalled client reads again on a still screen", async () => {
+    captureServerResponses()
+    frameState.current = largeFrame(20)
+    const [port] = await freePorts(1)
+    await startMjpegServer(serial, port)
+    let stalled: net.Socket | undefined
+    try {
+      stalled = await pausedClient(port)
+      let latest = frameState.current!
+      for (let value = 21; value <= 28; value++) {
+        latest = largeFrame(value)
+        frameState.current = latest
+        await delay(60)
+      }
+      await delay(60)
+
+      const received: Buffer[] = []
+      stalled.on("data", (chunk: Buffer) => received.push(chunk))
+      stalled.resume()
+      await vi.waitFor(() => {
+        expect(Buffer.concat(received).includes(latest)).toBe(true)
+      }, { timeout: 2000 })
+    } finally {
+      stalled?.destroy()
+    }
   })
 })

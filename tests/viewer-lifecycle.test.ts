@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { EventEmitter } from "events"
 import { PassThrough } from "stream"
 import type { ChildProcess } from "child_process"
+import * as net from "net"
+import { z } from "zod"
 import type { FrameSize } from "../src/utils/h264.js"
 import type { ScrcpySession } from "../src/utils/scrcpy.js"
 
@@ -50,11 +52,34 @@ const {
   getSession,
 } = await import("../src/utils/scrcpy.js")
 const {
+  getMjpegPort,
   isMjpegServerRunning,
   startMjpegServer,
   startStreamViewer,
   stopMjpegServer,
 } = await import("../src/utils/mjpeg.js")
+const { registerVideoTools } = await import("../src/tools/video.js")
+
+interface ToolResult {
+  content: Array<{ text: string }>
+  structuredContent?: Record<string, unknown>
+  isError?: boolean
+}
+type ToolHandler = (args: Record<string, unknown>) => Promise<ToolResult>
+
+let startHandler!: ToolHandler
+let startShape!: z.ZodRawShape
+registerVideoTools({
+  registerTool: (
+    name: string,
+    config: { inputSchema: z.ZodRawShape },
+    handler: ToolHandler
+  ) => {
+    if (name !== "start_video_stream") return
+    startShape = config.inputSchema
+    startHandler = handler
+  },
+} as never)
 
 const SERIAL = "viewer-device"
 const viewers: ChildProcess[] = []
@@ -79,6 +104,17 @@ function fakeViewer(): ChildProcess {
   return viewer
 }
 
+function runningDecoder(): ChildProcess {
+  const decoder = new EventEmitter() as ChildProcess
+  Object.assign(decoder, {
+    stdin: null,
+    exitCode: null,
+    signalCode: null,
+    kill: vi.fn(() => true),
+  })
+  return decoder
+}
+
 function makeSession(): ScrcpySession {
   const controlSocket = { destroyed: false, destroy: vi.fn() }
   return {
@@ -99,6 +135,19 @@ async function openStream(): Promise<ChildProcess> {
   const result = await startStreamViewer(SERIAL, url)
   expect(result).toEqual({ opened: true })
   return viewers[viewers.length - 1]
+}
+
+async function callStartVideo(): Promise<ToolResult> {
+  const probe = net.createServer()
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve))
+  const port = (probe.address() as net.AddressInfo).port
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  const args = z.object(startShape).parse({ serial: SERIAL, port })
+  return startHandler(args)
+}
+
+function message(result: ToolResult): string {
+  return JSON.parse(result.content[0].text).message as string
 }
 
 describe("viewer ownership across sessions", () => {
@@ -171,6 +220,49 @@ describe("viewer ownership across sessions", () => {
     await closeSession(SERIAL, session)
     expect(viewer.killed).toBe(false)
     expect(isMjpegServerRunning(SERIAL)).toBe(true)
+  })
+
+  it.each([
+    {
+      name: "no video",
+      videoAvailable: false,
+      reason: /no video/i,
+      action: /screenshot/,
+    },
+    {
+      name: "decoder not running",
+      videoAvailable: true,
+      reason: /ffmpeg/,
+      action: /stop_session/,
+    },
+  ])("returns an error for $name without replacing an open stream", async (testCase) => {
+    session.videoAvailable = testCase.videoAvailable
+    session.videoProcess = null
+    const viewer = await openStream()
+    const port = getMjpegPort(SERIAL)
+
+    const result = await callStartVideo()
+
+    expect(result.isError).toBe(true)
+    expect(message(result)).toMatch(testCase.reason)
+    expect(message(result)).toMatch(testCase.action)
+    expect(isMjpegServerRunning(SERIAL)).toBe(true)
+    expect(getMjpegPort(SERIAL)).toBe(port)
+    expect(viewer.killed).toBe(false)
+    expect(viewers).toHaveLength(1)
+  })
+
+  it("starts with a running decoder even when no frame has arrived", async () => {
+    session.videoAvailable = true
+    session.videoProcess = runningDecoder()
+    session.frameBuffer = null
+
+    const result = await callStartVideo()
+
+    expect(result.isError).not.toBe(true)
+    expect(result.structuredContent?.status).toBe("started")
+    expect(isMjpegServerRunning(SERIAL)).toBe(true)
+    expect(viewers).toHaveLength(1)
   })
 
   it("a rotation still closes and reopens the viewer", async () => {

@@ -369,4 +369,94 @@ describe("audio session restarts", () => {
     expect(recording.end).not.toHaveBeenCalled()
     expect(launch).not.toHaveBeenCalled()
   })
+
+  describe("recording output path validation", () => {
+    it("returns the absolute path for a good relative recording path", async () => {
+      storeActive({ audio: true })
+      const outputPath = path.join(dir, "relative-recording.wav")
+      const result = await callTool("audio_record_start", {
+        serial: SERIAL,
+        localPath: path.relative(process.cwd(), outputPath),
+        maxDuration: 1,
+      })
+
+      expect(result.isError).not.toBe(true)
+      expect(result.structuredContent?.localPath).toBe(outputPath)
+      expect(mocks.createRecordingSink).toHaveBeenCalledWith(SERIAL, outputPath, "wav")
+    })
+
+    // Given as is, ffmpeg would read "take" as a protocol.
+    it.skipIf(process.platform === "win32")(
+      "makes a relative name with a colon absolute before it reaches ffmpeg",
+      async () => {
+        storeActive({ audio: true })
+        const result = await callTool("audio_record_start", {
+          serial: SERIAL,
+          localPath: "take:1.wav",
+          maxDuration: 1,
+        })
+
+        const outputPath = path.join(process.cwd(), "take:1.wav")
+        expect(result.isError).not.toBe(true)
+        expect(result.structuredContent?.localPath).toBe(outputPath)
+        expect(mocks.createRecordingSink).toHaveBeenCalledWith(SERIAL, outputPath, "wav")
+      }
+    )
+
+    async function expectBadPath(
+      outputPath: string,
+      namedPath: string,
+      reason: RegExp
+    ): Promise<void> {
+      const existing = storeActive({ audio: false })
+      const result = await callTool("audio_record_start", {
+        serial: SERIAL,
+        localPath: outputPath,
+        maxDuration: 1,
+      })
+
+      expect(result.isError).toBe(true)
+      expect(message(result)).toContain(namedPath)
+      expect(message(result)).toMatch(reason)
+      expect(launch).not.toHaveBeenCalled()
+      expect(getSession(SERIAL)).toBe(existing)
+      expect(mocks.createRecordingSink).not.toHaveBeenCalled()
+      expect(recordingSinks.has(SERIAL)).toBe(false)
+    }
+
+    it("rejects a folder that does not exist before restarting the session", async () => {
+      const outputDir = path.join(dir, "missing")
+      await expectBadPath(path.join(outputDir, "recording.wav"), outputDir, /does not exist/)
+    })
+
+    it("rejects a parent that is a file", async () => {
+      const parent = path.join(dir, "parent-file")
+      fs.writeFileSync(parent, "not a folder")
+      await expectBadPath(path.join(parent, "recording.wav"), parent, /not a (?:folder|directory)/)
+    })
+
+    it("rejects the path of an existing folder", async () => {
+      const outputPath = path.join(dir, "output-folder")
+      fs.mkdirSync(outputPath)
+      await expectBadPath(outputPath, outputPath, /is a (?:folder|directory)/)
+    })
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "rejects a folder without write permission",
+      async () => {
+        const outputDir = path.join(dir, "read-only-folder")
+        fs.mkdirSync(outputDir, { mode: 0o555 })
+        await expectBadPath(path.join(outputDir, "recording.wav"), outputDir, /not writable/)
+      }
+    )
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "rejects an existing file without write permission",
+      async () => {
+        const outputPath = path.join(dir, "read-only-recording.wav")
+        fs.writeFileSync(outputPath, "", { mode: 0o444 })
+        await expectBadPath(outputPath, outputPath, /not writable/)
+      }
+    )
+  })
 })

@@ -374,6 +374,10 @@ These tools manage the scrcpy connection to the device. When a session is active
 | `start_video_stream` | `serial?`, `port?` | Text (JSON) | **scrcpy** / MJPEG | Start an HTTP MJPEG stream of the device screen and open an ffplay viewer window. Auto-starts a scrcpy session if needed. |
 | `stop_video_stream` | `serial?` | Text | MJPEG | Stop the MJPEG stream and close the ffplay viewer window |
 
+`start_video_stream` returns an error when the session has no video (use `screenshot`) or its ffmpeg decoder is not running (call `stop_session`, then retry). A running decoder that has not produced its first frame yet is allowed. These errors leave an already-open stream and its viewer untouched.
+
+The MJPEG server skips a client whose buffer is full until it drains, then sends the latest frame; other clients continue receiving new frames.
+
 ### 5.3c Audio Streaming & Recording (5 tools)
 
 Requires Android 11+. The default source `output` uses `REMOTE_SUBMIX`, which mutes the device's own speakers while capturing. Use `audioSource: "playback"` with `audioDup: true` (Android 13+) to keep the device audible. Recordings are written to the host filesystem.
@@ -385,6 +389,8 @@ Requires Android 11+. The default source `output` uses `REMOTE_SUBMIX`, which mu
 | `audio_record_start` | `serial?`, `localPath?`, `format?`, `audioSource?`, `audioDup?`, `maxDuration?` | Text (JSON) | **scrcpy** | Start recording device audio to `.wav` (default) or `.opus` on the host. Restarts the scrcpy session if needed. Stops automatically after `maxDuration` seconds (default 300, max 3600). |
 | `audio_record_stop` | `serial?` | Text (JSON) | **scrcpy** | Stop the recording and finalise the host-side file. |
 | `audio_capture` | `serial?`, `durationSeconds?`, `audioSource?`, `audioDup?` | **Audio** (base64 OGG/WAV) + Text (JSON) | **scrcpy** | Capture a bounded clip of device audio and return it as an audio content block. Restarts the scrcpy session if needed. |
+
+For `audio_record_start`, the parent folder of `localPath` must already exist and be writable, and the returned path is absolute. `format`, not the filename extension, decides the content: `wav` is always RIFF/WAV and `opus` is always Ogg Opus.
 
 ### 5.4 Input Control (7 tools)
 

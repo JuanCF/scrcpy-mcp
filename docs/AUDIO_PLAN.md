@@ -178,7 +178,14 @@ sinks; playback, recording, and the future mux are all just sinks.
 **Critical:** with no sinks attached, chunks are **discarded, never buffered**.
 Audio arrives at 192 KB/s continuously; buffering it would grow without bound,
 and letting TCP backpressure build would make audio badly stale the moment a sink
-attaches.
+attaches. The hub therefore passes the header overflow through the packet parser
+and resumes the socket as soon as it starts, before the wait for the first video
+frame.
+
+The hub tracks the PCM byte position even while nobody listens. Raw audio is
+stereo signed 16-bit PCM, so a whole sample is four bytes. A newly attached sink
+skips only its own bytes up to the next sample boundary, even when that skip spans
+several socket chunks; sinks that are already attached receive every byte.
 
 ### D5 — Phase B has no A/V sync, and that's acceptable
 
@@ -501,8 +508,9 @@ export function stopAudioHub(serial: string): void
 ```
 
 Behaviour:
-- One `socket.on("data")` handler per serial; writes each chunk to every sink.
+- One `socket.on("data")` handler per serial; the socket resumes when the hub starts.
 - **No sinks ⇒ discard immediately** (D4). No buffering, no queue.
+- A joining sink starts at the next four-byte stereo sample boundary; existing sinks lose nothing.
 - A sink whose `write` throws is detached and logged — one broken consumer must
   never take down the others or the socket.
 - `stopAudioHub` calls `end()` on every sink (so recorders finalise their

@@ -34,7 +34,7 @@ function resolveX11VisualId(): Promise<string | null> {
 
 interface MjpegEntry {
   server: http.Server
-  clients: Set<http.ServerResponse>
+  clients: Map<http.ServerResponse, Buffer | null>
   intervalId: NodeJS.Timeout
   port: number
   viewerProcess: ChildProcess | null
@@ -85,7 +85,10 @@ export function isAllowedMjpegHost(header: string | undefined): boolean {
 export async function startMjpegServer(serial: string, port: number): Promise<string> {
   if (servers.has(serial)) stopMjpegServer(serial)
 
-  const clients = new Set<http.ServerResponse>()
+  // The last frame accepted by each client's buffer. A full client is skipped
+  // until it drains, then brought up to the newest frame instead of accumulating
+  // every frame it missed.
+  const clients = new Map<http.ServerResponse, Buffer | null>()
 
   const server = http.createServer((req, res) => {
     if (!isAllowedMjpegHost(req.headers.host)) {
@@ -98,7 +101,7 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
       "Cache-Control": "no-cache",
       "Connection": "keep-alive",
     })
-    clients.add(res)
+    clients.set(res, null)
     res.on("close", () => clients.delete(res))
     // New frames only come when the screen changes, so a client that connects
     // to a still screen (a viewer reopened after a rotation, say) would wait
@@ -106,7 +109,10 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
     res.flushHeaders()
     const frame = getLatestFrame(serial)
     if (frame) {
-      try { res.write(mjpegPart(frame)) } catch (err) {
+      try {
+        res.write(mjpegPart(frame))
+        clients.set(res, frame)
+      } catch (err) {
         console.error(`[mjpeg] Failed to write to client for ${serial}:`, err)
       }
     }
@@ -121,18 +127,19 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
     })
   })
 
-  let lastFrame: Buffer | null = null
-
   const intervalId = setInterval(() => {
     if (clients.size === 0) return
     const frame = getLatestFrame(serial)
-    if (!frame || frame === lastFrame) return
-    lastFrame = frame
+    if (!frame) return
 
-    const chunk = mjpegPart(frame)
-
-    for (const res of clients) {
-      try { res.write(chunk) } catch (err) {
+    let chunk: Buffer | null = null
+    for (const [res, lastFrame] of clients) {
+      if (res.writableNeedDrain || lastFrame === frame) continue
+      chunk ??= mjpegPart(frame)
+      try {
+        res.write(chunk)
+        clients.set(res, frame)
+      } catch (err) {
         console.error(`[mjpeg] Failed to write to client for ${serial}:`, err)
         clients.delete(res)
       }
@@ -143,7 +150,7 @@ export async function startMjpegServer(serial: string, port: number): Promise<st
   server.on("error", (err) => {
     console.error(`[mjpeg] Server error for ${serial}:`, err)
     clearInterval(intervalId)
-    for (const res of clients) {
+    for (const res of clients.keys()) {
       try { res.end() } catch (e) {
         console.error(`[mjpeg] Failed to end client for ${serial}:`, e)
       }
@@ -379,7 +386,7 @@ export function stopMjpegServer(serial: string): boolean {
   if (!entry) return false
   servers.delete(serial)
   clearInterval(entry.intervalId)
-  for (const res of entry.clients) {
+  for (const res of entry.clients.keys()) {
     try { res.end() } catch (err) {
       console.error(`[mjpeg] Failed to end client for ${serial}:`, err)
     }

@@ -2542,6 +2542,12 @@ async function launchSession(
     const currentSession = session
     sessions.set(s, currentSession)
 
+    // Drain audio from now on, including while the first video frame is pending,
+    // so a sink attached when the session is ready gets only current sound.
+    if (audioAvailable && audioSocket) {
+      startAudioHub(s, audioSocket, audioOverflow, packetLayout(version))
+    }
+
     // Wait for the first video frame before considering the session ready.
     // This ensures the scrcpy server's Controller has received the
     // onNewVirtualDisplay callback (which sets up the PositionMapper for
@@ -2571,10 +2577,6 @@ async function launchSession(
           formatServerExitAfterConnect({ stderr: serverProcess.stderr, exit }, launch)
         )
       }
-    }
-
-    if (audioAvailable && audioSocket) {
-      startAudioHub(s, audioSocket, audioOverflow, packetLayout(version))
     }
 
     controlSocket.on("close", () => {
