@@ -59,11 +59,11 @@ The stream and its viewer window SHALL keep running when the session behind them
 - **THEN** the stream starts, and shows the picture when the first frame arrives
 
 ### Requirement: A viewer that stops reading does not use up memory
-The stream SHALL NOT queue new frames for a client that has not taken the previous ones, and other clients SHALL keep getting every new frame.
+The stream SHALL NOT queue a frame for a client while the data the server holds for it has reached the write buffer limit (at most 64 KB), so it never holds more than that limit plus one frame per client. Every other client SHALL get the newest frame each time the stream sends, about 30 times a second. A frame that is replaced before then MAY be skipped.
 
 #### Scenario: One client stops reading
 - **WHEN** one client of a stream stops reading and the screen keeps changing
-- **THEN** the data held for that client stays at a few frames at most, and the other clients keep up with the screen
+- **THEN** the data the server holds for that client stays within the buffer limit plus one frame, and the other clients keep up with the screen
 
 #### Scenario: The client catches up on a still screen
 - **WHEN** a client that had stopped reading reads again, and the screen no longer changes

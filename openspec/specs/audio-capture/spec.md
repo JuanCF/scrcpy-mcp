@@ -10,8 +10,12 @@ Lets a caller record, clip or listen to the device's audio on the host, and trus
 `audio_record_start` SHALL return an error that names the path and the reason when the output file cannot be written there, and SHALL then leave the device's session as it was.
 
 #### Scenario: The folder does not exist
-- **WHEN** `audio_record_start` is called with a path in a folder that does not exist
+- **WHEN** no recording is in progress for the device and `audio_record_start` is called with a path in a folder that does not exist
 - **THEN** it returns an error that names the folder, and no recording is in progress
+
+#### Scenario: Bad path while a recording is in progress
+- **WHEN** a recording is in progress for the device and `audio_record_start` is called with a path that cannot be written
+- **THEN** it returns an error, and the recording in progress goes on
 
 #### Scenario: The path is a folder
 - **WHEN** `audio_record_start` is called with the path of an existing folder
@@ -37,15 +41,15 @@ A recording SHALL be written in the requested `format`, whatever the extension o
 - **THEN** `audio_record_stop` reports success and the file at that path is an Ogg Opus file
 
 ### Requirement: A capture starts with the sound of that moment
-A clip, a recording and a playback SHALL NOT contain audio that the device sent before they started, however long the session ran before without any of them.
+A clip, a recording and a playback SHALL NOT contain audio that had reached the server before they started, however long the session ran before without any of them. Audio still on its way from the device at that moment MAY be included.
 
 #### Scenario: Clip after an idle minute
 - **WHEN** a session with audio has run for a minute with no audio use, and a 5 s clip is captured
-- **THEN** the clip holds about 5 s of audio, from after the call
+- **THEN** the clip holds about 5 s of audio, and none from the idle minute except what was still on its way when it started
 
 #### Scenario: Recording after an earlier one
 - **WHEN** a recording is stopped and another is started a minute later in the same session
-- **THEN** the second file holds no audio from before it was started
+- **THEN** the second file holds no audio that had reached the server before it was started
 
 #### Scenario: Playback after an idle minute
 - **WHEN** a session with audio has run for a minute with no audio use, and `start_audio_stream` is called
