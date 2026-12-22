@@ -41,7 +41,7 @@ A recording SHALL be written in the requested `format`, whatever the extension o
 - **THEN** `audio_record_stop` reports success and the file at that path is an Ogg Opus file
 
 ### Requirement: A capture starts with the sound of that moment
-A clip, a recording and a playback SHALL NOT contain audio that had reached the server before they started, however long the session ran before without any of them. Audio still on its way from the device at that moment MAY be included.
+A clip, a recording and a playback SHALL NOT contain audio that the server had read from the device's connection before they started, however long the session ran before without any of them. Audio still on its way at that moment, sent by the device but not yet read by the server, MAY be included.
 
 #### Scenario: Clip after an idle minute
 - **WHEN** a session with audio has run for a minute with no audio use, and a 5 s clip is captured
@@ -49,11 +49,11 @@ A clip, a recording and a playback SHALL NOT contain audio that had reached the 
 
 #### Scenario: Recording after an earlier one
 - **WHEN** a recording is stopped and another is started a minute later in the same session
-- **THEN** the second file holds no audio that had reached the server before it was started
+- **THEN** the second file holds no audio from before it was started, except what was still on its way at that moment
 
 #### Scenario: Playback after an idle minute
 - **WHEN** a session with audio has run for a minute with no audio use, and `start_audio_stream` is called
-- **THEN** the host plays the current sound, not sound from the past minute
+- **THEN** the host plays the current sound, and none from the past minute except what was still on its way when it started
 
 ### Requirement: A capture starts on a whole sample
 The audio a clip, a recording or a playback receives SHALL start at the first byte of a stereo sample, whenever it joins the stream.
