@@ -117,7 +117,7 @@ describe("parseLsOutput", () => {
 })
 
 describe("file_list", () => {
-  type Result = {
+  interface Result {
     content: Array<{ text: string }>
     isError?: boolean
     structuredContent?: { count: number; entries: unknown[]; warning?: string }
@@ -127,10 +127,12 @@ describe("file_list", () => {
     registerTool: (name: string, _config: unknown, fn: never) => { handlers.set(name, fn) },
   } as never)
   const list = () => handlers.get("file_list")!({ path: "/" })
-  const failWith = (stdout: string, stderr: string, timedOut = false) =>
+  const failWith = (
+    stdout: string, stderr: string, timedOut = false, exitCode = timedOut ? null : 1
+  ) =>
     execAdb.mockRejectedValue(new AdbError(
       `ADB command failed: adb\n${timedOut ? "timed out after 30 s\n" : ""}${stderr}`,
-      { stdout, stderr, timedOut }
+      { stdout, stderr, timedOut, exitCode }
     ))
   const refused = (n: number) => Array.from(
     { length: n }, (_, i) => `ls: //entry${i}: Permission denied\n`
@@ -241,6 +243,11 @@ d?????????   ? ?      ?             ?                ? linkerconfig`
     const result = await list()
     expect(result.isError).toBe(true)
     expect(result.content[0].text).toContain("timed out after 30 s")
+  })
+
+  it("reports adb stopped before it could exit as an error, even with entries", async () => {
+    failWith(SAMPLE_LS, refused(1), false, null)
+    expect((await list()).isError).toBe(true)
   })
 
   it("reports a lost connection as an error, even with entries", async () => {

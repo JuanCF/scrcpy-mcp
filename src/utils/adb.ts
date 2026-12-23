@@ -15,16 +15,23 @@ export class AdbError extends Error {
   readonly stderr: string;
   /** Whether it was stopped for reaching its time limit. */
   readonly timedOut: boolean;
+  /** adb's exit status, or null if it did not start or was stopped before it could exit. */
+  readonly exitCode: number | null;
 
   constructor(
     message: string,
-    { stdout, stderr, timedOut, cause }: ExecResult & { timedOut: boolean; cause?: unknown }
+    { stdout, stderr, timedOut, exitCode, cause }: ExecResult & {
+      timedOut: boolean;
+      exitCode: number | null;
+      cause?: unknown;
+    }
   ) {
     super(message, { cause });
     this.name = "AdbError";
     this.stdout = stdout;
     this.stderr = stderr;
     this.timedOut = timedOut;
+    this.exitCode = exitCode;
   }
 }
 
@@ -57,12 +64,13 @@ export async function execAdb(
     const stdout = err.stdout ?? "";
     const stderr = err.stderr ?? "";
     const timedOut = err.killed === true && err.code === null;
+    const exitCode = typeof err.code === "number" ? err.code : null;
     const reason = timedOut
       ? [`timed out after ${timeout / 1000} s`, stderr].filter(Boolean).join("\n")
       : stderr || err.message || String(error);
     throw new AdbError(
       `ADB command failed: ${ADB_PATH} ${args.join(" ")}\n${reason}`,
-      { stdout, stderr, timedOut, cause: error }
+      { stdout, stderr, timedOut, exitCode, cause: error }
     );
   }
 }

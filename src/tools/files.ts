@@ -71,11 +71,12 @@ interface Listing {
 
 /**
  * The listing ls printed although it failed for some entries. Null if it
- * printed none, or if it is not such a failure: a line on stderr that is not
- * from ls comes from adb, whose connection was lost midway.
+ * printed none, or if it is not such a failure: without an exit status adb was
+ * stopped midway, and a line on stderr that is not from ls comes from adb,
+ * whose connection was lost.
  */
 function partialListing(error: unknown): Listing | null {
-  if (!(error instanceof AdbError) || error.timedOut) return null
+  if (!(error instanceof AdbError) || error.exitCode === null) return null
   const messages = error.stderr.split("\n").map((line) => line.trim()).filter(Boolean)
   if (messages.length === 0 || !messages.every((line) => line.startsWith("ls: "))) return null
   const entries = parseLsOutput(error.stdout)

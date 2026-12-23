@@ -51,7 +51,7 @@ beforeEach(() => {
 })
 
 const timeOut = () => new AdbError("ADB command failed: adb\ntimed out after 600 s", {
-  stdout: "", stderr: "", timedOut: true,
+  stdout: "", stderr: "", timedOut: true, exitCode: null,
 })
 
 const transfers: Array<[string, string, () => Record<string, unknown>]> = [

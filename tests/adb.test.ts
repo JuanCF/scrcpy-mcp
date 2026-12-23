@@ -187,6 +187,7 @@ describe.skipIf(process.platform === "win32")("execAdb failures", () => {
   it("keeps the output of a command stopped by its limit, and says which limit", async () => {
     const error = await failure(adb, ["echo out; echo problem >&2; exec sleep 30"], 1000)
     expect(error.timedOut).toBe(true)
+    expect(error.exitCode).toBeNull()
     expect(error.stdout).toBe("out\n")
     expect(error.stderr).toBe("problem\n")
     expect(error.message).toContain("timed out after 1 s")
@@ -197,6 +198,7 @@ describe.skipIf(process.platform === "win32")("execAdb failures", () => {
   it("keeps the output of a command that fails, not marked as timed out", async () => {
     const error = await failure(adb, ["echo out; echo problem >&2; exit 1"])
     expect(error.timedOut).toBe(false)
+    expect(error.exitCode).toBe(1)
     expect(error.stdout).toBe("out\n")
     expect(error.stderr).toBe("problem\n")
     expect(error.message).toContain("problem")
@@ -204,9 +206,22 @@ describe.skipIf(process.platform === "win32")("execAdb failures", () => {
     expect(error.cause).toMatchObject({ code: 1 })
   })
 
+  it("has no exit status when the output is too long or a signal stops the command", async () => {
+    const tooLong = await failure(adb, ["echo problem >&2; exec head -c 60000000 /dev/zero"])
+    expect(tooLong.cause).toMatchObject({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" })
+    const killed = await failure(adb, ["echo out; kill -9 $$"])
+    expect(killed.cause).toMatchObject({ signal: "SIGKILL" })
+    for (const error of [tooLong, killed]) {
+      expect(error.exitCode).toBeNull()
+      expect(error.timedOut).toBe(false)
+      expect(error.stdout).not.toBe("")
+    }
+  })
+
   it("reports a missing binary, not marked as timed out", async () => {
     const error = await failure(missing, ["devices"])
     expect(error.timedOut).toBe(false)
+    expect(error.exitCode).toBeNull()
     expect(error.stdout).toBe("")
     expect(error.stderr).toBe("")
     expect(error.message).toContain("ENOENT")

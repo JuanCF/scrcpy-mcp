@@ -18,6 +18,7 @@ See proposal.md for the motivation. The relevant state of the code:
 | Stopped by `timeout` | `null` | `true` | what was printed before |
 | Exit status 1 | `1` | `false` | all |
 | Over `maxBuffer` | `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` | not set | what fitted |
+| Killed by a signal from elsewhere | `null` | `false` | what was printed before |
 
 So a time-out can be recognised, and the output is there.
 
@@ -51,7 +52,7 @@ So adb closing usually stops the command, but not always, and the notice that it
 ## Decisions
 
 ### A typed error from `execAdb()`
-`execAdb()` throws an `AdbError`, a subclass of `Error`, with `stdout`, `stderr` and `timedOut`. `cause` stays. `timedOut` is `killed === true` with a `null` code, as measured. On a time-out the message says `timed out after N s`, followed by stderr if there is any.
+`execAdb()` throws an `AdbError`, a subclass of `Error`, with `stdout`, `stderr`, `timedOut` and `exitCode`. `cause` stays. `timedOut` is `killed === true` with a `null` code, as measured. `exitCode` is the code when it is a number, else `null`: adb did not start, or was stopped before it could exit. On a time-out the message says `timed out after N s`, followed by stderr if there is any.
 
 - *Read `cause` in each tool*: `shell_exec` already does it for stderr. It would repeat the same casts and the time-out test in every tool.
 - *Return a result instead of throwing*: every caller would have to check it.
@@ -75,7 +76,7 @@ The tool already returns a non-zero exit as a result, because the output matters
 ### When a listing is partial
 `file_list` calls `execAdb()` so that it can read the error. Rows with `?` in every field are looked for whether `ls` succeeds or fails, since one listing can have both forms. They give names for the warning and never entries, so the format of the output does not change.
 
-A failure becomes a partial result only if all of these hold: it did not time out, at least one entry or refused name was parsed, stderr is not empty, and every line of stderr starts with `ls: `. The last one tells a refused entry from a lost connection, where the message is adb's own.
+A failure becomes a partial result only if all of these hold: adb exited by itself (`exitCode` is not `null`, so no time-out, signal or output over `maxBuffer` cut the listing off), at least one entry or refused name was parsed, stderr is not empty, and every line of stderr starts with `ls: `. The last one tells a refused entry from a lost connection, where the message is adb's own.
 
 `warning` is one string: the number of refused names and messages together, and the first 10, names first. A directory with many refused entries could otherwise fill the answer.
 

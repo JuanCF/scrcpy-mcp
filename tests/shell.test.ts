@@ -93,7 +93,7 @@ describe("splitExitStatus", () => {
 })
 
 describe("shell_exec", () => {
-  type Result = {
+  interface Result {
     content: Array<{ text: string }>
     isError?: boolean
     structuredContent?: Record<string, unknown>
@@ -111,7 +111,7 @@ describe("shell_exec", () => {
     `\n__scrcpy_mcp_exit_status=${code};__scrcpy_mcp_exit_status_end`
   const failWith = (stdout: string, stderr: string, timedOut: boolean) =>
     execAdb.mockRejectedValue(new AdbError("ADB command failed: adb -s FAKE shell", {
-      stdout, stderr, timedOut,
+      stdout, stderr, timedOut, exitCode: timedOut ? null : 1,
     }))
 
   beforeEach(() => { execAdb.mockReset() })
