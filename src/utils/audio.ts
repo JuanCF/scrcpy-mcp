@@ -11,6 +11,7 @@ import {
   AUDIO_BYTES_PER_SAMPLE,
 } from "./constants.js"
 import { findFfmpeg, findFfplay, probeBinary } from "./ffmpeg.js"
+import { serialForFileName } from "./file-names.js"
 import { createPayloadStream, PacketLayout } from "./packets.js"
 
 export interface AudioSink {
@@ -702,7 +703,9 @@ export function createClipSink(serial: string, forceFormat?: "ogg" | "wav"): Cli
   const format: "ogg" | "wav" = hasLibopus ? "ogg" : "wav"
   const mimeType: "audio/ogg" | "audio/wav" = format === "ogg" ? "audio/ogg" : "audio/wav"
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-")
-  const outputPath = path.join(os.tmpdir(), `scrcpy-mcp-audio-clip-${serial}-${timestamp}.${format}`)
+  const outputPath = path.join(
+    os.tmpdir(), `scrcpy-mcp-audio-clip-${serialForFileName(serial)}-${timestamp}.${format}`
+  )
 
   const encoderArgs = format === "ogg"
     ? ["-c:a", "libopus", "-b:a", "48k"]

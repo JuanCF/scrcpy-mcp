@@ -59,6 +59,7 @@ src/
 │   ├── adb.ts         # ADB utility functions (exec, device detection, etc.)
 │   ├── audio.ts       # Audio hub, playback sink, recording/clip encoder sinks
 │   ├── ffmpeg.ts      # ffmpeg/ffplay binary resolution
+│   ├── file-names.ts  # Device serials as part of host file names
 │   ├── h264.ts        # H.264 SPS parsing (frame size changes on rotation)
 │   ├── launcher.ts    # Pushes the launcher that starts the scrcpy server
 │   ├── launcher-jar.ts # Generated: the launcher jar, base64 (npm run build:launcher)

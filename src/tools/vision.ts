@@ -6,6 +6,7 @@ import { ADB_PATH, TRANSFER_TIMEOUT } from "../utils/constants.js"
 import { getSession, getLatestFrame, waitForScreenToSettle } from "../utils/scrcpy.js"
 import { describeExit, earlyExit, outputTail } from "../utils/process.js"
 import { findFfmpeg } from "../utils/ffmpeg.js"
+import { serialForFileName } from "../utils/file-names.js"
 import {
   assertScreenRecordingCanStart,
   finishedRecordings,
@@ -282,7 +283,7 @@ export function registerVisionTools(server: McpServer) {
         localPath: z
           .string()
           .optional()
-          .describe("Local path to save recording (only if pullToHost is true)"),
+          .describe("Local path to save recording (only if pullToHost is true). Default: recording-<serial>.mp4 in the server's working directory, with any character of the serial other than letters, digits, dots, dashes and underscores replaced by _"),
       },
       outputSchema: {
         success: z.boolean().describe("Whether recording was stopped"),
@@ -363,7 +364,7 @@ export function registerVisionTools(server: McpServer) {
         : describeFinishedRecording(s, collected).replace(/\.$/, "");
 
       if (pullToHost) {
-        const targetPath = localPath || `./recording-${s}.mp4`;
+        const targetPath = localPath || `./recording-${serialForFileName(s)}.mp4`;
         try {
           await execAdb(["-s", s, "pull", remotePath, targetPath], TRANSFER_TIMEOUT);
           const message = `${summary}; saved to ${targetPath}`;
