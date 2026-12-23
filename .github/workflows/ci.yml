@@ -32,8 +32,16 @@ jobs:
       - name: Build
         run: npm run build
 
-  test:
-    runs-on: ubuntu-latest
+  unit-test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      # A failure on one system says nothing about the other.
+      fail-fast: false
+      matrix:
+        # The rules of main require one check per system, by name: update them
+        # when this list changes.
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout
@@ -58,7 +66,7 @@ jobs:
     name: integration-test (scrcpy ${{ matrix.scrcpy-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [lint-and-build, test]
+    needs: [lint-and-build, unit-test]
     strategy:
       # The two versions exercise different wire formats, so a failure in one
       # says nothing about the other -- cancelling the sibling would just hide

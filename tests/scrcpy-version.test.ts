@@ -94,7 +94,10 @@ function mockCommands(outputs: Record<string, string>) {
 // Built with path.join so the fixtures use the host separator, matching what
 // discovery derives via path.dirname/path.join on any platform.
 const binDir = path.join(path.sep, "opt", "scrcpy")
-const scrcpyBinary = path.join(binDir, "scrcpy")
+const isWindows = process.platform === "win32"
+// The name the server looks for beside a scrcpy-server on this system.
+const clientName = isWindows ? "scrcpy.exe" : "scrcpy"
+const scrcpyBinary = path.join(binDir, clientName)
 const windowsScrcpyBinary = path.join(binDir, "scrcpy.exe")
 const siblingServer = path.join(binDir, "scrcpy-server")
 
@@ -103,10 +106,10 @@ const siblingServer = path.join(binDir, "scrcpy-server")
 // server in <prefix>/share/scrcpy. Two prefixes, so tests can put a client in
 // one and a server in the other and assert they are never crossed.
 const prefix = path.join(path.sep, "usr", "local")
-const prefixClient = path.join(prefix, "bin", "scrcpy")
+const prefixClient = path.join(prefix, "bin", clientName)
 const prefixServer = path.join(prefix, "share", "scrcpy", "scrcpy-server")
 const otherPrefix = path.join(path.sep, "usr")
-const otherPrefixClient = path.join(otherPrefix, "bin", "scrcpy")
+const otherPrefixClient = path.join(otherPrefix, "bin", clientName)
 const otherPrefixServer = path.join(otherPrefix, "share", "scrcpy", "scrcpy-server")
 
 // Both mocks replace module-wide functions, so reset them for every test in the
@@ -374,7 +377,8 @@ describe("computeScrcpyServerPath", () => {
     expect(computeScrcpyServerPath()).toBe(otherPrefixServer)
   })
 
-  it("asks the package manager when neither the env var nor PATH resolves", () => {
+  // Skipped on Windows, here and below: the server asks no package manager there.
+  it.skipIf(isWindows)("asks the package manager when neither the env var nor PATH resolves", () => {
     // No hardcoded prefixes: dpkg reports where this distribution actually put
     // the server, which is the only way to be right on an unfamiliar host.
     mockCommands({
@@ -392,7 +396,7 @@ describe("computeScrcpyServerPath", () => {
   // package name, apk lists paths relative to the filesystem root, and brew
   // answers with a prefix rather than a listing. One case per manager, so a
   // failure names the manager that broke instead of stopping at the first one.
-  it.each([
+  it.skipIf(isWindows).each([
     ["pacman", { "pacman -Ql scrcpy": `scrcpy ${otherPrefixServer}\n` }, otherPrefixServer],
     ["apk", { "apk info -L scrcpy": `${otherPrefixServer.slice(1)}\n` }, otherPrefixServer],
     ["brew", { "brew --prefix scrcpy": `${otherPrefix}\n` }, otherPrefixServer],
@@ -402,7 +406,7 @@ describe("computeScrcpyServerPath", () => {
     expect(computeScrcpyServerPath()).toBe(expected)
   })
 
-  it("keeps spaces in a pacman path", () => {
+  it.skipIf(isWindows)("keeps spaces in a pacman path", () => {
     // "<pkg> <path>": splitting the line on whitespace truncates any path that
     // contains a space, so the server would be silently missed on a prefix like
     // /opt/my apps/scrcpy.
@@ -644,7 +648,7 @@ describe("computeScrcpyVersionInfo", () => {
     expect(findScrcpyServer()).toBe(otherPrefixServer)
   })
 
-  it("labels a package-manager-resolved install", () => {
+  it.skipIf(isWindows)("labels a package-manager-resolved install", () => {
     mockFilesystem([otherPrefixServer, otherPrefixClient])
     mockCommands({
       "dpkg -L scrcpy-server": `${otherPrefixServer}\n`,
@@ -760,16 +764,18 @@ describe("computeScrcpyVersionInfo", () => {
       __resetScrcpyDetectionCachesForTests()
       expect(computeScrcpyVersionInfo()).toEqual({ version: "3.3.4", source: "binary" })
 
-      mockFilesystem([otherPrefixServer, otherPrefixClient])
-      mockCommands({
-        "dpkg -L scrcpy-server": `${otherPrefixServer}\n`,
-        [otherPrefixClient]: "scrcpy 1.25 <url>\n",
-      })
-      __resetScrcpyDetectionCachesForTests()
-      expect(computeScrcpyVersionInfo()).toEqual({
-        version: "1.25",
-        source: "package-manager",
-      })
+      if (!isWindows) {
+        mockFilesystem([otherPrefixServer, otherPrefixClient])
+        mockCommands({
+          "dpkg -L scrcpy-server": `${otherPrefixServer}\n`,
+          [otherPrefixClient]: "scrcpy 1.25 <url>\n",
+        })
+        __resetScrcpyDetectionCachesForTests()
+        expect(computeScrcpyVersionInfo()).toEqual({
+          version: "1.25",
+          source: "package-manager",
+        })
+      }
 
       process.env.SCRCPY_SERVER_PATH = siblingServer
       mockFilesystem([siblingServer, scrcpyBinary])
