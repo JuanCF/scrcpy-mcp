@@ -19,7 +19,7 @@
 
 - [x] 3.1 Verify that `npm run lint`, `npx tsc --noEmit`, `npm run build` and `npm run test` pass
 - [x] 3.2 On the Galaxy A04e connected over Wi-Fi to the Linux host, make a recording with `pullToHost` and no `localPath`, and capture a clip. Verify that the recording has the new name and plays, that the clip is returned, and that no file of it is left in the temporary folder
-- [ ] 3.3 With the user's approval, push the fix; verify that `unit-test` passes on Linux and Windows, that `test` passes, and that the log of the Windows job shows that the clip tests ran
+- [x] 3.3 With the user's approval, push the fix; verify that `unit-test` passes on Linux and Windows, that `test` passes, and that the log of the Windows job shows that the clip tests ran
 
 ## Workflow follow-up
 
