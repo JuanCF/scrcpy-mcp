@@ -254,7 +254,7 @@ For `audio_record_start`, the parent folder of `localPath` must already exist an
 |------|-------------|
 | `screenshot` | Capture the screen and return it as an image. ~33ms with scrcpy, ~500ms via ADB. With a session, right after an input it waits for the screen to settle (at most 2 s over USB, 3 s over Wi-Fi) |
 | `screen_record_start` | Start recording the screen to a file on the device |
-| `screen_record_stop` | Stop recording and optionally pull the file to the host |
+| `screen_record_stop` | Stop recording and optionally pull the file to the host; the pull may take up to 10 minutes |
 
 ### Input Control
 
@@ -276,7 +276,7 @@ All input tools use scrcpy (~5-10ms) when a session is active, otherwise fall ba
 |------|-------------|
 | `app_start` | Launch an app by package name. An app already running comes back as it was left; prefix with `+` to force-stop it and start it in a fresh task. |
 | `app_stop` | Force-stop an app |
-| `app_install` | Install an APK from the host machine |
+| `app_install` | Install an APK from the host machine; may take up to 10 minutes |
 | `app_uninstall` | Uninstall an app |
 | `app_list` | List installed packages, optionally filter by name or system/third-party |
 | `app_current` | Get the current foreground app and activity |
@@ -292,10 +292,10 @@ All input tools use scrcpy (~5-10ms) when a session is active, otherwise fall ba
 
 | Tool | Description |
 |------|-------------|
-| `shell_exec` | Execute an arbitrary ADB shell command and return the output |
-| `file_push` | Push a file from the host machine to the device |
-| `file_pull` | Pull a file from the device to the host machine |
-| `file_list` | List directory contents on the device |
+| `shell_exec` | Execute an arbitrary ADB shell command and return the output. `timeout` sets its limit in seconds (default 30, at most 600; your MCP client's own limit on tool calls also applies). A command that reaches it returns its output so far, marked as timed out, and may go on running on the device |
+| `file_push` | Push a file from the host machine to the device; may take up to 10 minutes |
+| `file_pull` | Pull a file from the device to the host machine; may take up to 10 minutes |
+| `file_list` | List directory contents on the device. If some entries cannot be read, returns the others with a warning |
 
 ### Clipboard
 

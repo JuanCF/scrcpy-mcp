@@ -9,6 +9,25 @@ export interface ExecResult {
   stderr: string;
 }
 
+/** An adb command that failed, with what it had printed until then. */
+export class AdbError extends Error {
+  readonly stdout: string;
+  readonly stderr: string;
+  /** Whether it was stopped for reaching its time limit. */
+  readonly timedOut: boolean;
+
+  constructor(
+    message: string,
+    { stdout, stderr, timedOut, cause }: ExecResult & { timedOut: boolean; cause?: unknown }
+  ) {
+    super(message, { cause });
+    this.name = "AdbError";
+    this.stdout = stdout;
+    this.stderr = stderr;
+    this.timedOut = timedOut;
+  }
+}
+
 export interface DeviceInfo {
   serial: string;
   state: "device" | "unauthorized" | "offline" | string;
@@ -28,10 +47,22 @@ export async function execAdb(
     });
     return { stdout: stdout.toString(), stderr: stderr.toString() };
   } catch (error: unknown) {
-    const err = error as { stderr?: string; stdout?: string; message?: string };
-    throw new Error(
-      `ADB command failed: ${ADB_PATH} ${args.join(" ")}\n${err.stderr || err.message || String(error)}`,
-      { cause: error }
+    const err = error as {
+      stderr?: string;
+      stdout?: string;
+      message?: string;
+      killed?: boolean;
+      code?: number | string | null;
+    };
+    const stdout = err.stdout ?? "";
+    const stderr = err.stderr ?? "";
+    const timedOut = err.killed === true && err.code === null;
+    const reason = timedOut
+      ? [`timed out after ${timeout / 1000} s`, stderr].filter(Boolean).join("\n")
+      : stderr || err.message || String(error);
+    throw new AdbError(
+      `ADB command failed: ${ADB_PATH} ${args.join(" ")}\n${reason}`,
+      { stdout, stderr, timedOut, cause: error }
     );
   }
 }

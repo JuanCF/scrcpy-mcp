@@ -3,6 +3,7 @@ import * as fs from "fs"
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { execAdb, execAdbShell, resolveSerial } from "../utils/adb.js"
+import { TRANSFER_TIMEOUT } from "../utils/constants.js"
 import { hasActiveSession, startAppViaScrcpy } from "../utils/scrcpy.js"
 import { apkPackageName } from "../utils/apk.js"
 
@@ -321,7 +322,7 @@ export function registerAppTools(server: McpServer): void {
           return toolError("Invalid apkPath: file does not exist")
         }
         const s = await resolveSerial(serial)
-        const { stdout, stderr } = await execAdb(["-s", s, "install", "-r", apkPath])
+        const { stdout, stderr } = await execAdb(["-s", s, "install", "-r", apkPath], TRANSFER_TIMEOUT)
         const output = (stdout + stderr).trim()
         const success = output.includes("Success")
         if (!success) return dataOk({ success, message: output })

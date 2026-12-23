@@ -412,7 +412,7 @@ All input tools use **scrcpy's control protocol natively** when a session is act
 |-----------|-----------|---------|-----|-------------|
 | `app_start` | `packageName`, `forceStop?`, `serial?` | Text | **scrcpy** `START_APP` (session, 3.0+) / ADB (otherwise) | Launch an app (scrcpy natively supports `+` prefix to force-stop before launch) |
 | `app_stop` | `packageName`, `serial?` | Text | ADB | Force-stop an app |
-| `app_install` | `apkPath`, `serial?` | Text | ADB | Install an APK file from host machine |
+| `app_install` | `apkPath`, `serial?` | Text | ADB | Install an APK file from host machine (10-minute limit) |
 | `app_uninstall` | `packageName`, `serial?` | Text | ADB | Uninstall an app |
 | `app_list` | `filter?`, `system?`, `serial?` | Text (JSON array) | ADB | List installed packages, optionally filter by name |
 | `app_current` | `serial?` | Text (JSON) | ADB | Get the current foreground activity and package |
@@ -428,15 +428,15 @@ All input tools use **scrcpy's control protocol natively** when a session is act
 
 | Tool Name | Parameters | Returns | Description |
 |-----------|-----------|---------|-------------|
-| `shell_exec` | `command`, `serial?` | Text | Execute an arbitrary ADB shell command and return output |
+| `shell_exec` | `command`, `maxOutputChars?`, `timeout?`, `serial?` | Text | Execute an arbitrary ADB shell command and return output, or the output so far if it reaches `timeout` seconds (default 30, at most 600) |
 
 ### 5.8 File Transfer (3 tools)
 
 | Tool Name | Parameters | Returns | Via | Description |
 |-----------|-----------|---------|-----|-------------|
-| `file_push` | `localPath`, `remotePath`, `serial?` | Text | ADB | Push a file from host to device |
-| `file_pull` | `remotePath`, `localPath`, `serial?` | Text | ADB | Pull a file from device to host |
-| `file_list` | `path`, `serial?` | Text (JSON array) | ADB | List directory contents on device |
+| `file_push` | `localPath`, `remotePath`, `serial?` | Text | ADB | Push a file from host to device (10-minute limit) |
+| `file_pull` | `remotePath`, `localPath`, `serial?` | Text | ADB | Pull a file from device to host (10-minute limit) |
+| `file_list` | `path`, `serial?` | Text (JSON array) | ADB | List directory contents on device, with a `warning` if some entries could not be read |
 
 ### 5.9 Clipboard (2 tools)
 
@@ -876,7 +876,7 @@ server.registerTool("screenshot", {
 
 Screen recording uses `adb shell screenrecord` (ADB always — scrcpy's recording is tied to its GUI client). Since it runs as a persistent process:
 - `screen_record_start` spawns `adb shell screenrecord --time-limit <duration> /sdcard/scrcpy-mcp-recording.mp4` in the background, in its own process group (on Windows, outside the server's console), so that Ctrl+C does not add a second stop signal
-- `screen_record_stop` finds the device process by its exact output path with `pgrep -f`, sends it SIGINT, waits for it to finish writing, then optionally pulls the file to the host
+- `screen_record_stop` finds the device process by its exact output path with `pgrep -f`, sends it SIGINT, waits for it to finish writing, then optionally pulls the file to the host, which may take up to 10 minutes (`TRANSFER_TIMEOUT`); a pull that fails can be tried again
 - Server shutdown signals every active recording before the other cleanup, never sends a second stop signal (it would leave the file unplayable), waits for a `screen_record_stop` in progress, refuses new starts, and waits for each local `adb` process to close without killing it; the finished files stay on their devices
 
 #### `start_video_stream` / `stop_video_stream` (`src/tools/video.ts`)
@@ -1059,11 +1059,12 @@ server.registerTool("shell_exec", {
   description: "Execute an arbitrary ADB shell command on the device and return the output. Use this for any device operation not covered by other tools.",
   inputSchema: z.object({
     command: z.string().describe("Shell command to execute on the device"),
+    timeout: z.number().int().min(1).max(600).optional().default(30),
     serial: z.string().optional(),
   }),
-}, async ({ command, serial }) => {
+}, async ({ command, timeout, serial }) => {
   const s = await resolveSerial(serial);
-  const output = await execAdbShell(s, command);
+  const output = await execAdbShell(s, command, timeout * 1000);
   return {
     content: [{ type: "text", text: output }],
   };
@@ -1071,6 +1072,8 @@ server.registerTool("shell_exec", {
 ```
 
 This is the "escape hatch" — if no specialized tool exists, the AI can always fall back to raw shell commands.
+
+A command that reaches `timeout` is a result, not an error: the text starts with `[timed out after N s; the command may still be running on the device]`, followed by what it had printed, and the structured result has `timedOut: true` and `exitCode: null`. The MCP client's own limit on tool calls also applies and may be shorter.
 
 ### 7.11 File Transfer Tools — `src/tools/files.ts`
 
@@ -1080,7 +1083,7 @@ This is the "escape hatch" — if no specialized tool exists, the AI can always 
 |------|-------------|
 | `file_push` | `adb -s <serial> push <localPath> <remotePath>` |
 | `file_pull` | `adb -s <serial> pull <remotePath> <localPath>` |
-| `file_list` | `adb -s <serial> shell ls -la <path>` |
+| `file_list` | `adb -s <serial> shell ls -laH <path>` |
 
 #### `file_list` output parsing
 
@@ -1097,6 +1100,13 @@ interface FileEntry {
   isDirectory: boolean;
 }
 ```
+
+When some entries cannot be read, the result has the others and a `warning` with the number of problems and the first 10. `ls` reports such entries in two ways, and a listing can have both:
+
+- A row with `?` in every field, possibly with exit status 0 (`/` on a device that is not rooted). The warning names the entry; it is not in `entries` or `count`.
+- An `ls: ...` message on stderr and exit status 1 (`/proc/1`). The warning gives the message.
+
+If every row is refused, the result has no entries and the warning. It is an error when `ls` fails without listing anything, the listing timed out, or adb itself failed.
 
 ### 7.12 Clipboard Tools — `src/tools/clipboard.ts`
 

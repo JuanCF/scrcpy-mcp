@@ -2,7 +2,8 @@ import * as nodePath from "path"
 import * as fs from "fs"
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
-import { execAdb, execAdbShell, resolveSerial } from "../utils/adb.js"
+import { AdbError, execAdb, resolveSerial } from "../utils/adb.js"
+import { TRANSFER_TIMEOUT } from "../utils/constants.js"
 
 export interface FileEntry {
   name: string
@@ -42,6 +43,45 @@ export function parseLsOutput(output: string): FileEntry[] {
     })
   }
   return entries
+}
+
+/** Names of the entries ls shows with ? in every field, for lack of permission. */
+function parseRefusedNames(output: string): string[] {
+  return output.split("\n").flatMap((line) => {
+    const match = line.trim().match(/^[?dlbcsp-]\?{9}[+.]?(?:\s+\?){5}\s+(.+)$/)
+    return match ? [match[1].replace(/ -> \?$/, "")] : []
+  })
+}
+
+const MAX_WARNING_ITEMS = 10
+
+function listingWarning(refusedNames: string[], messages: string[]): string | undefined {
+  const problems = [...refusedNames.map((name) => `${name}: could not be read`), ...messages]
+  if (problems.length === 0) return undefined
+  const shown = problems.slice(0, MAX_WARNING_ITEMS)
+  const which = problems.length > shown.length ? ` (first ${shown.length} shown)` : ""
+  return `The listing is incomplete: ${problems.length} ` +
+    `problem${problems.length === 1 ? "" : "s"}${which}:\n${shown.join("\n")}`
+}
+
+interface Listing {
+  entries: FileEntry[]
+  warning?: string
+}
+
+/**
+ * The listing ls printed although it failed for some entries. Null if it
+ * printed none, or if it is not such a failure: a line on stderr that is not
+ * from ls comes from adb, whose connection was lost midway.
+ */
+function partialListing(error: unknown): Listing | null {
+  if (!(error instanceof AdbError) || error.timedOut) return null
+  const messages = error.stderr.split("\n").map((line) => line.trim()).filter(Boolean)
+  if (messages.length === 0 || !messages.every((line) => line.startsWith("ls: "))) return null
+  const entries = parseLsOutput(error.stdout)
+  const refusedNames = parseRefusedNames(error.stdout)
+  if (entries.length === 0 && refusedNames.length === 0) return null
+  return { entries, warning: listingWarning(refusedNames, messages) }
 }
 
 export function registerFileTools(server: McpServer): void {
@@ -87,7 +127,7 @@ export function registerFileTools(server: McpServer): void {
           }
         }
         const s = await resolveSerial(serial)
-        const { stdout, stderr } = await execAdb(["-s", s, "push", localPath, remotePath])
+        const { stdout, stderr } = await execAdb(["-s", s, "push", localPath, remotePath], TRANSFER_TIMEOUT)
         const output = (stdout + stderr).trim()
         const message = output || `Pushed ${localPath} to ${remotePath}`
         return {
@@ -140,7 +180,7 @@ export function registerFileTools(server: McpServer): void {
           }
         }
         const s = await resolveSerial(serial)
-        const { stdout, stderr } = await execAdb(["-s", s, "pull", remotePath, localPath])
+        const { stdout, stderr } = await execAdb(["-s", s, "pull", remotePath, localPath], TRANSFER_TIMEOUT)
         const output = (stdout + stderr).trim()
         const message = output || `Pulled ${remotePath} to ${localPath}`
         return {
@@ -163,7 +203,7 @@ export function registerFileTools(server: McpServer): void {
   server.registerTool(
     "file_list",
     {
-      description: "List directory contents on the device.",
+      description: "List directory contents on the device. If some entries cannot be read, returns the others with a `warning` that says how many problems there were and gives the refused names and the device's messages (at most 10 in all).",
       inputSchema: {
         path: z.string().describe("Absolute path to the directory on the device (e.g., /sdcard/)"),
         serial: z.string().optional().describe("Device serial number"),
@@ -182,6 +222,7 @@ export function registerFileTools(server: McpServer): void {
             isDirectory: z.boolean().describe("Whether the entry is a directory"),
           })
         ).describe("Directory entries"),
+        warning: z.string().optional().describe("Present when some entries could not be read: how many problems there were, and the refused names and the device's messages, at most 10 in all"),
       },
       annotations: {
         title: "List Directory",
@@ -196,11 +237,26 @@ export function registerFileTools(server: McpServer): void {
         // -H dereferences only the operand, so a symlinked directory such as
         // /sdcard (-> /storage/self/primary) lists its target's contents rather
         // than the link itself. Do NOT use -L: it dereferences every entry too,
-        // and a single dangling symlink makes ls print an error and exit 1,
-        // which execAdb turns into a rejection for the whole directory.
-        const output = await execAdbShell(s, `ls -laH '${safePath}'`)
-        const entries = parseLsOutput(output)
-        const structured = { path: devicePath, count: entries.length, entries }
+        // and ls leaves out a dangling symlink, with an error, instead of
+        // listing it. For an entry it cannot read, ls either does the same and
+        // exits 1, or shows it with ? in every field and may exit 0.
+        const { entries, warning } = await execAdb(["-s", s, "shell", `ls -laH '${safePath}'`]).then(
+          ({ stdout }): Listing => ({
+            entries: parseLsOutput(stdout),
+            warning: listingWarning(parseRefusedNames(stdout), []),
+          }),
+          (error: unknown): Listing => {
+            const partial = partialListing(error)
+            if (partial) return partial
+            throw error
+          }
+        )
+        const structured = {
+          path: devicePath,
+          count: entries.length,
+          entries,
+          ...(warning ? { warning } : {}),
+        }
         return {
           content: [{ type: "text", text: JSON.stringify(structured) }],
           structuredContent: structured,

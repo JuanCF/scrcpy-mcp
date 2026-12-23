@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
-import { execAdb, resolveSerial, shellQuote } from "../utils/adb.js"
+import { AdbError, execAdb, resolveSerial, shellQuote } from "../utils/adb.js"
+import { DEFAULT_TIMEOUT, TRANSFER_TIMEOUT } from "../utils/constants.js"
 
 // About 2,000 tokens: a screenful of logcat, well short of the 9,000-token
 // `logcat -d` an agent pulled into its context in one call.
@@ -23,6 +24,9 @@ export function limitOutput(
     "Narrow the command (grep, tail -n, head -n) or raise maxOutputChars.]"
   return { text: `${note}\n${tail}`, truncated: true }
 }
+
+const DEFAULT_TIMEOUT_S = DEFAULT_TIMEOUT / 1000
+const MAX_TIMEOUT_S = TRANSFER_TIMEOUT / 1000
 
 const EXIT_MARKER = "__scrcpy_mcp_exit_status="
 const EXIT_TERMINATOR = ";__scrcpy_mcp_exit_status_end"
@@ -60,15 +64,19 @@ export function registerShellTools(server: McpServer): void {
         "Use this for any device operation not covered by other tools. " +
         "Long output is cut to its last maxOutputChars characters; filter it on the device " +
         "(grep, tail -n) rather than reading it all. A command that exits non-zero still returns " +
-        "its output, after an [exit status N] line.",
+        "its output, after an [exit status N] line. A command still running after `timeout` seconds " +
+        `(default ${DEFAULT_TIMEOUT_S}) returns its output so far, after a [timed out ...] line, ` +
+        "and may go on running on the device.",
       inputSchema: {
         command: z.string().describe("Shell command to execute on the device"),
         maxOutputChars: z.number().int().nonnegative().optional().default(DEFAULT_MAX_OUTPUT_CHARS).describe("Keep at most this many characters of output, from the end (default 8000, about 2000 tokens; 0 for no limit)"),
+        timeout: z.number().int().min(1).max(MAX_TIMEOUT_S).optional().default(DEFAULT_TIMEOUT_S).describe(`Time limit in seconds (default ${DEFAULT_TIMEOUT_S}, at most ${MAX_TIMEOUT_S}). The MCP client's own limit on tool calls also applies and may be shorter`),
         serial: z.string().optional().describe("Device serial number"),
       },
       outputSchema: {
         output: z.string().describe("Combined stdout/stderr text from the command"),
-        exitCode: z.number().int().nullable().describe("The command's exit status (null if it could not be read)"),
+        exitCode: z.number().int().nullable().describe("The command's exit status (null if it timed out or could not be read)"),
+        timedOut: z.boolean().describe("Whether the command was still running at its time limit, so the output may be incomplete"),
         truncated: z.boolean().describe("Whether the output was cut to maxOutputChars"),
       },
       annotations: {
@@ -79,24 +87,39 @@ export function registerShellTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async ({ command, maxOutputChars, serial }) => {
+    async ({ command, maxOutputChars, timeout, serial }) => {
       try {
         const s = await resolveSerial(serial)
-        const { stdout, stderr } = await execAdb(["-s", s, "shell", withExitStatus(command)])
+        const { stdout, stderr, timedOut } = await execAdb(
+          ["-s", s, "shell", withExitStatus(command)], timeout * 1000
+        ).then(
+          (result) => ({ ...result, timedOut: false }),
+          (error: unknown) => {
+            if (error instanceof AdbError && error.timedOut) return error
+            throw error
+          }
+        )
         const { output, exitCode } = splitExitStatus(stdout)
         const combined = [output, stderr.trim()].filter(Boolean).join("\n")
         const { text, truncated } = limitOutput(combined, maxOutputChars)
-        const shown = exitCode ? `[exit status ${exitCode}]\n${text}` : text
+        const notice = timedOut
+          ? `[timed out after ${timeout} s; the command may still be running on the device]\n`
+          : exitCode ? `[exit status ${exitCode}]\n` : ""
         return {
-          content: [{ type: "text", text: shown }],
-          structuredContent: { output: text, exitCode, truncated },
+          content: [{ type: "text", text: notice + text }],
+          structuredContent: {
+            output: text,
+            exitCode: timedOut ? null : exitCode,
+            timedOut,
+            truncated,
+          },
         }
       } catch (error) {
-        // Only adb itself fails here (device gone, offline, timeout): the
+        // Only adb itself fails here (device gone, offline): the
         // command's own failures come back as an exit status. adb's message
         // says more than the wrapped command line execAdb would repeat.
-        const err = error as Error & { cause?: { stderr?: string } }
-        const reason = err.cause?.stderr?.trim() || err.message
+        const reported = error instanceof AdbError ? error.stderr.trim() : ""
+        const reason = reported || (error as Error).message
         return {
           content: [{
             type: "text",
