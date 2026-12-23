@@ -107,6 +107,26 @@ describe("Input Tools Integration", () => {
       expect(text).toContain("Typed:")
       expect(text).toContain("scrcpy-mcp-test")
     })
+
+    it("should paste long accented text with a session", async () => {
+      // With the launcher in focus, as above, the paste lands nowhere.
+      await callTool("key_event", { keycode: "HOME" })
+      const session = parseResult(await callTool("start_session")) as {
+        status: string
+        message?: string
+      }
+      expect(session.status, `start_session failed: ${session.message}`).toBe("connected")
+
+      try {
+        const text = "áéíóú ñ ".repeat(10)
+        const result = await callTool("input_text", { text })
+        const { message } = expectActionOk(result)
+        expect(result.structuredContent).toMatchObject({ source: "scrcpy" })
+        expect(message).toMatch(/^Pasted\b.*replaced the device clipboard/)
+      } finally {
+        await callTool("stop_session")
+      }
+    }, 30000)
   })
 
   describe("scroll", () => {

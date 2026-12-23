@@ -402,7 +402,7 @@ All input tools use **scrcpy's control protocol natively** when a session is act
 | `swipe` | `x1`, `y1`, `x2`, `y2`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Swipe gesture between two points |
 | `long_press` | `x`, `y`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Long press at coordinates; without `duration`, holds for the device's long-press time plus 100 ms. An explicit duration at or below the device's long-press time can act as a tap |
 | `drag_drop` | `startX`, `startY`, `endX`, `endY`, `duration?`, `serial?` | Text | **scrcpy** `INJECT_TOUCH_EVENT` / ADB | Drag after holding for the device's long-press time; `duration` is the movement time, with the hold added. Without a session the move takes longer, and Android 7.1 and older swipe without holding |
-| `input_text` | `text`, `serial?` | Text | **scrcpy** `INJECT_TEXT` / ADB | Type a text string into the focused field |
+| `input_text` | `text`, `serial?` | Text | **scrcpy** `INJECT_TEXT`, or `SET_CLIPBOARD` with paste above 100 bytes on Android 7+ / ADB | Type a text string into the focused field; a paste replaces the device clipboard |
 | `key_event` | `keycode`, `serial?` | Text | **scrcpy** `INJECT_KEYCODE` / ADB | Send a key event (HOME, BACK, ENTER, POWER, VOLUME_UP, etc.) |
 | `scroll` | `x`, `y`, `dx`, `dy`, `serial?` | Text | **scrcpy** `INJECT_SCROLL_EVENT` / ADB | Scroll at position (dx=horizontal, dy=vertical) |
 
@@ -657,7 +657,7 @@ Derived from [control_msg.h](https://github.com/Genymobile/scrcpy/blob/master/ap
 | `EXPAND_SETTINGS_PANEL` | 6 | 1 | — | `expand_settings` |
 | `COLLAPSE_PANELS` | 7 | 1 | — | `collapse_panels` |
 | `GET_CLIPBOARD` | 8 | 2 | copy_key(1) | `clipboard_get` |
-| `SET_CLIPBOARD` | 9 | 14+len | sequence(8) + paste(1) + length(4) + text(UTF-8) | `clipboard_set` |
+| `SET_CLIPBOARD` | 9 | 14+len | sequence(8) + paste(1) + length(4) + text(UTF-8) | `clipboard_set`, `input_text` above 100 bytes on Android 7+ |
 | `SET_DISPLAY_POWER` | 10 | 2 | on(1) | `screen_on`, `screen_off` |
 | `ROTATE_DEVICE` | 11 | 1 | — | `rotate_device` |
 | `UHID_CREATE` | 12 | variable | id(2) + vendor(2) + product(2) + name_len(1) + name + desc_len(2) + desc | (future: HID keyboard/mouse) |
