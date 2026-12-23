@@ -40,6 +40,16 @@ describe("Shell and Version Tools Integration", () => {
       expect(data.exitCode).not.toBeNull()
     })
 
+    it("should return the output so far of a command that times out", async () => {
+      const result = await callTool("shell_exec", { command: "echo first; sleep 30", timeout: 2 })
+      const data = result.structuredContent as {
+        output: string; exitCode: number | null; timedOut: boolean
+      }
+
+      expect(result.isError).toBeFalsy()
+      expect(data).toMatchObject({ output: "first", exitCode: null, timedOut: true })
+    })
+
     it("should preserve quotes and an explicit exit status", async () => {
       const result = await callTool("shell_exec", {
         command: "printf '%s\\n' 'quoted output'; exit 7",

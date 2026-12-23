@@ -2,7 +2,7 @@ import { spawn } from "child_process"
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { execAdb, execAdbRaw, resolveSerial, shellQuote } from "../utils/adb.js"
-import { ADB_PATH } from "../utils/constants.js"
+import { ADB_PATH, TRANSFER_TIMEOUT } from "../utils/constants.js"
 import { getSession, getLatestFrame, waitForScreenToSettle } from "../utils/scrcpy.js"
 import { describeExit, earlyExit, outputTail } from "../utils/process.js"
 import { findFfmpeg } from "../utils/ffmpeg.js"
@@ -365,7 +365,7 @@ export function registerVisionTools(server: McpServer) {
       if (pullToHost) {
         const targetPath = localPath || `./recording-${s}.mp4`;
         try {
-          await execAdb(["-s", s, "pull", remotePath, targetPath]);
+          await execAdb(["-s", s, "pull", remotePath, targetPath], TRANSFER_TIMEOUT);
           const message = `${summary}; saved to ${targetPath}`;
           return {
             content: [{ type: "text" as const, text: message }],

@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest"
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest"
 import { isNetworkSerial, isNetworkTransport, parseDeviceList } from "../src/utils/adb.js"
 
 describe("parseDeviceList", () => {
@@ -140,5 +143,88 @@ describe("isNetworkTransport", () => {
 
   it("takes a selector adb cannot resolve for USB", async () => {
     expect(await isNetworkTransport("R83W50SCEDM", fails)).toBe(false)
+  })
+})
+
+describe.skipIf(process.platform === "win32")("execAdb failures", () => {
+  type Adb = typeof import("../src/utils/adb.js")
+  const originalAdb = process.env.ADB_PATH
+  let tmpDir: string
+  let adb: Adb
+  let missing: Adb
+
+  // ADB_PATH is read when constants.ts loads, so load the module afresh.
+  const loadWith = async (adbPath: string): Promise<Adb> => {
+    process.env.ADB_PATH = adbPath
+    vi.resetModules()
+    return import("../src/utils/adb.js")
+  }
+
+  const failure = async (module: Adb, args: string[], timeout?: number) => {
+    const error = await module.execAdb(args, timeout).then(
+      () => { throw new Error("execAdb did not fail") },
+      (reason: unknown) => reason
+    )
+    expect(error).toBeInstanceOf(module.AdbError)
+    return error as InstanceType<Adb["AdbError"]>
+  }
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-exec-adb-"))
+    const script = path.join(tmpDir, "adb")
+    fs.writeFileSync(script, '#!/bin/sh\neval "$1"\n', { mode: 0o755 })
+    missing = await loadWith(path.join(tmpDir, "no-such-adb"))
+    adb = await loadWith(script)
+  })
+
+  afterAll(() => {
+    if (originalAdb === undefined) delete process.env.ADB_PATH
+    else process.env.ADB_PATH = originalAdb
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    vi.resetModules()
+  })
+
+  it("keeps the output of a command stopped by its limit, and says which limit", async () => {
+    const error = await failure(adb, ["echo out; echo problem >&2; exec sleep 30"], 1000)
+    expect(error.timedOut).toBe(true)
+    expect(error.exitCode).toBeNull()
+    expect(error.stdout).toBe("out\n")
+    expect(error.stderr).toBe("problem\n")
+    expect(error.message).toContain("timed out after 1 s")
+    expect(error.message).toContain("problem")
+    expect(error.cause).toMatchObject({ killed: true })
+  })
+
+  it("keeps the output of a command that fails, not marked as timed out", async () => {
+    const error = await failure(adb, ["echo out; echo problem >&2; exit 1"])
+    expect(error.timedOut).toBe(false)
+    expect(error.exitCode).toBe(1)
+    expect(error.stdout).toBe("out\n")
+    expect(error.stderr).toBe("problem\n")
+    expect(error.message).toContain("problem")
+    expect(error.message).not.toContain("timed out")
+    expect(error.cause).toMatchObject({ code: 1 })
+  })
+
+  it("has no exit status when the output is too long or a signal stops the command", async () => {
+    const tooLong = await failure(adb, ["echo problem >&2; exec head -c 60000000 /dev/zero"])
+    expect(tooLong.cause).toMatchObject({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" })
+    const killed = await failure(adb, ["echo out; kill -9 $$"])
+    expect(killed.cause).toMatchObject({ signal: "SIGKILL" })
+    for (const error of [tooLong, killed]) {
+      expect(error.exitCode).toBeNull()
+      expect(error.timedOut).toBe(false)
+      expect(error.stdout).not.toBe("")
+    }
+  })
+
+  it("reports a missing binary, not marked as timed out", async () => {
+    const error = await failure(missing, ["devices"])
+    expect(error.timedOut).toBe(false)
+    expect(error.exitCode).toBeNull()
+    expect(error.stdout).toBe("")
+    expect(error.stderr).toBe("")
+    expect(error.message).toContain("ENOENT")
+    expect(error.cause).toMatchObject({ code: "ENOENT" })
   })
 })
