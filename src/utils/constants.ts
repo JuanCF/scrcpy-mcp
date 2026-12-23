@@ -133,6 +133,13 @@ export const MAX_CLIPBOARD_BYTES = 1024 * 1024
 export const SCRCPY_CLIPBOARD_TEXT_MAX_BYTES = (1 << 18) - 5
 
 /**
+ * The most clipboard text the scrcpy client sends to the device in one message:
+ * 256 KiB minus the 14 bytes before the text (CLIPBOARD_TEXT_MAX_LENGTH in
+ * control_msg.h, the same in 1.25, 3.3.4 and 4.1).
+ */
+export const SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES = (1 << 18) - 14
+
+/**
  * Clipboard Copy Keys
  *
  * Used with GET_CLIPBOARD to optionally trigger a copy or cut before reading.

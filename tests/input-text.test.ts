@@ -19,10 +19,11 @@ const {
   serializeInjectText,
   __storeSessionForTests,
 } = await import("../src/utils/scrcpy.js")
-const { CONTROL_MSG_TYPE_SET_CLIPBOARD } = await import("../src/utils/constants.js")
+const { CONTROL_MSG_TYPE_SET_CLIPBOARD, SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES } = await import("../src/utils/constants.js")
 type ScrcpySession = Parameters<typeof __storeSessionForTests>[0]
 
 type Result = {
+  content: Array<{ text: string }>
   isError?: boolean
   structuredContent?: { success?: boolean; message?: string; source?: string }
 }
@@ -118,6 +119,26 @@ describe("input_text with a session", () => {
     expect(result.structuredContent?.source).toBe("scrcpy")
     expect(result.structuredContent?.message).toMatch(/^Pasted\b.*replaced the device clipboard/)
     expect(result.structuredContent?.message).toContain(text)
+    expect(adb.execAdbShell).not.toHaveBeenCalled()
+  })
+
+  it("pastes as much as one clipboard message takes", async () => {
+    const { writes } = storeSession()
+
+    const result = await inputText("a".repeat(SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES))
+
+    expect(writes.map((message) => message.length)).toEqual([1 << 18])
+    expect(result.structuredContent?.source).toBe("scrcpy")
+  })
+
+  it("refuses text that is too long for one clipboard message, without sending any", async () => {
+    const { writes } = storeSession()
+
+    const result = await inputText("a".repeat(SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES + 1))
+
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toContain("262131 bytes (max 262130)")
+    expect(writes).toEqual([])
     expect(adb.execAdbShell).not.toHaveBeenCalled()
   })
 

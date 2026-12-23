@@ -38,7 +38,6 @@ Here the cause is known: the system log says "Dropped event because it is stale"
 - A long text arrives complete without a limit that depends on the speed of the device.
 
 **Non-Goals:**
-- A limit on the length. The clipboard message of scrcpy takes about 256 KB, far more than an agent types.
 - Pasting without a session. ADB has no clipboard command on stock Android 10 and later.
 
 ## Decisions
@@ -52,6 +51,9 @@ Alternatives:
 - *Split with a pause*: complete at 5 s per message, but the call takes that long on fast devices too, and a slower app can still lose text.
 - *Split up to a safe length and refuse the rest*: leaves the clipboard alone, but the safe length is a guess and the agent needs a second call.
 - *Always paste*: would replace the clipboard for every word typed, and some apps react to key presses but not to a paste.
+
+### Refuse what does not fit in one clipboard message
+The scrcpy client sends at most 262,130 bytes of clipboard text (256 KiB less the header), in 1.25, 3.3.4 and 4.1 alike, and that is the limit here. A larger text could fail on the device after the tool has reported a success: Android limits what one call to its clipboard service can carry to about 1 MB, and holds text at two bytes per character. The tool refuses it before anything is sent, with or without a version that can paste. It does not go on to ADB, which types about 60 characters per second and is stopped after 30 s, so it would enter only the start.
 
 ### Do not restore the clipboard
 The app reads the clipboard when it handles the PASTE key, at a moment the server cannot see. Putting the old content back too early would paste the old content. scrcpy also reads only text, so an image would be lost anyway. The message says that the clipboard was replaced.

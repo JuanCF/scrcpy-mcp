@@ -13,7 +13,13 @@ import {
   scrollRange,
   setClipboardViaScrcpy,
 } from "../utils/scrcpy.js"
-import { ACTION_DOWN, ACTION_UP, ACTION_MOVE, TEXT_PASTE_THRESHOLD } from "../utils/constants.js"
+import {
+  ACTION_DOWN,
+  ACTION_UP,
+  ACTION_MOVE,
+  SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES,
+  TEXT_PASTE_THRESHOLD,
+} from "../utils/constants.js"
 
 const KEYCODE_MAP: Record<string, number> = {
   HOME: 3,
@@ -524,6 +530,14 @@ export function registerInputTools(server: McpServer): void {
         const s = await resolveSerial(serial)
 
         if (hasActiveSession(s)) {
+          // Not left to ADB, which would type part of it and run out of time.
+          const bytes = Buffer.byteLength(text, "utf8")
+          if (bytes > SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES) {
+            return actionError(
+              `Text too long: ${bytes} bytes (max ${SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES}). ` +
+              "Nothing was entered; send it in several calls."
+            )
+          }
           try {
             return actionOk(await inputTextViaScrcpy(s, text), "scrcpy")
           } catch (error) {

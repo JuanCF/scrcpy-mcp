@@ -8,6 +8,7 @@
 - [x] 1.4 Say in the `input_text` description that with a session text of more than 100 bytes is pasted and replaces the device clipboard, and correct the comment of `TEXT_MAX_LENGTH`, which says to split into several calls; verify by reading them against the spec
 - [x] 1.5 Update the `input_text` rows of `README.md` and `docs/PLAN.md`, and "Typing text" in `skills/android-automation/SKILL.md`: text above 100 bytes is pasted, `¿` and `¡` may be left out of short text, read the field back, do not send clipboard and long text calls in parallel, and in an app that blocks pasting send calls of up to 100 bytes and check that each piece has arrived before the next. Verify with `grep -n "input_text" README.md docs/PLAN.md skills/android-automation/SKILL.md` and `npx vitest run tests/skills.test.ts`
 - [x] 1.6 Limit the read of the Android version to 2 s and paste when it fails, as design.md says; verify with a case in `tests/input-text.test.ts` that fails before the change
+- [x] 1.7 Refuse text of more than 262,130 bytes with a session, as design.md says; verify with cases in `tests/input-text.test.ts` for the longest text that is pasted and for one byte more, which sends nothing
 
 ## 2. Check the whole
 

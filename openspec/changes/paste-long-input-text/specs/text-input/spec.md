@@ -33,6 +33,13 @@ When a session is active and the device runs Android 7 or later, `input_text` SH
 - **WHEN** a session is active, the device runs Android 7 or later, reading its version fails or does not answer within 2 s, and `input_text` is called with accented text of 102 bytes
 - **THEN** the text is pasted without waiting longer for the version, and the result is a success with source `scrcpy`
 
+### Requirement: Text that is too long is refused
+When a session is active, `input_text` SHALL return an error for text of more than 262,130 bytes in UTF-8, and SHALL NOT enter any of it or change the device clipboard.
+
+#### Scenario: One byte too many
+- **WHEN** a session is active and `input_text` is called with 262,131 bytes of text
+- **THEN** the result is an error that gives the length and the limit, and nothing is sent to the device
+
 ### Requirement: Short text leaves the clipboard alone
 When a session is active, `input_text` SHALL type text of up to 100 bytes in UTF-8 and SHALL NOT change the device clipboard.
 
