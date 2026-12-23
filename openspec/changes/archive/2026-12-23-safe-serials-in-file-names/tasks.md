@@ -24,7 +24,7 @@
 ## 4. Require the two unit test checks by name
 
 - [x] 4.1 The owner of the repository replaces `test` with `unit-test (ubuntu-latest)` and `unit-test (windows-latest)` in the rules of `main`; verify with the GitHub API
-- [ ] 4.2 Remove the `test` job of 1.2, let `integration-test` need `unit-test`, and correct design.md and proposal.md. Verify that CI reports every check that the rules require, and that all pass
+- [x] 4.2 Remove the `test` job of 1.2, let `integration-test` need `unit-test`, and correct design.md and proposal.md. Verify that CI reports every check that the rules require, and that all pass
 
 ## Workflow follow-up
 
