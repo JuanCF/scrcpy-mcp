@@ -253,9 +253,10 @@ export async function getScreenSize(
 
 export async function getDeviceProperty(
   serial: string,
-  property: string
+  property: string,
+  timeout?: number
 ): Promise<string> {
-  return execAdbShell(serial, `getprop ${property}`);
+  return execAdbShell(serial, `getprop ${property}`, timeout);
 }
 
 /**

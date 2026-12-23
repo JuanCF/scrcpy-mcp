@@ -11,8 +11,15 @@ import {
   serializeInjectTouchEvent,
   serializeInjectScrollEvent,
   scrollRange,
+  setClipboardViaScrcpy,
 } from "../utils/scrcpy.js"
-import { ACTION_DOWN, ACTION_UP, ACTION_MOVE } from "../utils/constants.js"
+import {
+  ACTION_DOWN,
+  ACTION_UP,
+  ACTION_MOVE,
+  SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES,
+  TEXT_PASTE_THRESHOLD,
+} from "../utils/constants.js"
 
 const KEYCODE_MAP: Record<string, number> = {
   HOME: 3,
@@ -257,8 +264,34 @@ async function scrollViaScrcpy(
   )
 }
 
-async function inputTextViaScrcpy(serial: string, text: string): Promise<void> {
+// The scrcpy server presses the PASTE key only on Android 7 and later. On older
+// versions it sets the clipboard and says nothing.
+const PASTE_MIN_SDK = 24
+const SDK_READ_TIMEOUT_MS = 2000
+
+async function canPaste(serial: string): Promise<boolean> {
+  try {
+    const sdk = await getDeviceProperty(serial, "ro.build.version.sdk", SDK_READ_TIMEOUT_MS)
+    const sdkLevel = parseInt(sdk, 10)
+    return isNaN(sdkLevel) || sdkLevel >= PASTE_MIN_SDK
+  } catch {
+    // Nearly every device can paste, and ADB, the fallback, cannot type accents.
+    return true
+  }
+}
+
+/**
+ * Types short text and pastes longer text, which could lose characters if it
+ * were typed. Returns the result message. Throws if the text can be neither
+ * pasted nor sent in one message.
+ */
+async function inputTextViaScrcpy(serial: string, text: string): Promise<string> {
+  if (Buffer.byteLength(text, "utf8") > TEXT_PASTE_THRESHOLD && await canPaste(serial)) {
+    await setClipboardViaScrcpy(serial, text, true)
+    return `Pasted (this replaced the device clipboard): "${text}"`
+  }
   sendControlMessage(serial, serializeInjectText(text))
+  return `Typed: "${text}"`
 }
 
 // Shared output schema for input/gesture tools: success, a message, and which
@@ -478,7 +511,7 @@ export function registerInputTools(server: McpServer): void {
   server.registerTool(
     "input_text",
     {
-      description: "Type text into the currently focused input field",
+      description: "Type text into the currently focused input field. With a session on Android 7 or later, text of more than 100 bytes in UTF-8 is pasted instead, which replaces the device clipboard; read the field back to check it, since some apps block pasting.",
       inputSchema: {
         text: z.string().describe("Text to type"),
         serial: z.string().optional().describe("Device serial number"),
@@ -497,9 +530,16 @@ export function registerInputTools(server: McpServer): void {
         const s = await resolveSerial(serial)
 
         if (hasActiveSession(s)) {
+          // Not left to ADB, which would type part of it and run out of time.
+          const bytes = Buffer.byteLength(text, "utf8")
+          if (bytes > SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES) {
+            return actionError(
+              `Text too long: ${bytes} bytes (max ${SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES}). ` +
+              "Nothing was entered; send it in several calls."
+            )
+          }
           try {
-            await inputTextViaScrcpy(s, text)
-            return actionOk(`Typed: "${text}"`, "scrcpy")
+            return actionOk(await inputTextViaScrcpy(s, text), "scrcpy")
           } catch (error) {
             const err = error as Error
             console.error(`[input_text] scrcpy failed, falling back to ADB: ${err.message}`)

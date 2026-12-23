@@ -99,12 +99,22 @@ export const KEYCODE_ENTER = 66
 export const KEYCODE_MENU = 82
 
 /**
- * Maximum text length for INJECT_TEXT messages
+ * Maximum text length for INJECT_TEXT messages, in UTF-8 bytes
  *
  * scrcpy limits text injection to 300 bytes to prevent excessively large
- * messages on the control socket. For longer text, split into multiple calls.
+ * messages on the control socket. Do not split longer text into several
+ * messages: many in a row lose characters.
  */
 export const TEXT_MAX_LENGTH = 300
+
+/**
+ * The most text, in UTF-8 bytes, that input_text types with a session; it
+ * pastes longer text
+ *
+ * Android drops key presses that wait too long. A native text field on a
+ * Galaxy A04e took about 25 characters per second and lost the end of 290 bytes.
+ */
+export const TEXT_PASTE_THRESHOLD = 100
 
 export const JPEG_SOI = 0xffd8
 export const JPEG_EOI = 0xffd9
@@ -121,6 +131,13 @@ export const MAX_CLIPBOARD_BYTES = 1024 * 1024
  * no UTF-8 character is split.
  */
 export const SCRCPY_CLIPBOARD_TEXT_MAX_BYTES = (1 << 18) - 5
+
+/**
+ * The most clipboard text the scrcpy client sends to the device in one message:
+ * 256 KiB minus the 14 bytes before the text (CLIPBOARD_TEXT_MAX_LENGTH in
+ * control_msg.h, the same in 1.25, 3.3.4 and 4.1).
+ */
+export const SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES = (1 << 18) - 14
 
 /**
  * Clipboard Copy Keys

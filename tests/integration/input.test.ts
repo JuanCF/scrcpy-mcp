@@ -107,6 +107,34 @@ describe("Input Tools Integration", () => {
       expect(text).toContain("Typed:")
       expect(text).toContain("scrcpy-mcp-test")
     })
+
+    it("should enter long accented text with a session", async () => {
+      const sdk = await callTool("shell_exec", { command: "getprop ro.build.version.sdk" })
+      expect(sdk.isError, "shell_exec failed").toBeFalsy()
+      const sdkLevel = Number((sdk.structuredContent as { output: string }).output.trim())
+      expect(sdkLevel, "could not read ro.build.version.sdk").toBeGreaterThan(0)
+
+      // With the launcher in focus, as above, the paste lands nowhere.
+      await callTool("key_event", { keycode: "HOME" })
+      const session = parseResult(await callTool("start_session")) as {
+        status: string
+        message?: string
+      }
+      expect(session.status, `start_session failed: ${session.message}`).toBe("connected")
+
+      try {
+        const text = "áéíóú ñ ".repeat(10)
+        const result = await callTool("input_text", { text })
+        const { message } = expectActionOk(result)
+        expect(result.structuredContent).toMatchObject({ source: "scrcpy" })
+        // Android older than 7 cannot paste, so the text is typed there.
+        expect(message).toMatch(
+          sdkLevel >= 24 ? /^Pasted\b.*replaced the device clipboard/ : /^Typed:/
+        )
+      } finally {
+        await callTool("stop_session")
+      }
+    }, 30000)
   })
 
   describe("scroll", () => {
