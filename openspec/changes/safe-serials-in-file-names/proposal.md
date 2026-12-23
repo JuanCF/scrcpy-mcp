@@ -2,7 +2,7 @@
 
 ## Why
 
-A device connected over Wi-Fi has a serial such as `192.168.1.5:5555`, and two tools put it unchanged in the name of a file on the host. On Windows a colon is not allowed in a file name, so `audio_capture` and `screen_record_stop` with `pullToHost` and no `localPath` do not produce the file they should. This is the last item of issue #113 about platform differences. It was found by reading the code and has not been reproduced.
+A device connected over Wi-Fi has a serial such as `192.168.1.5:5555`, and two tools put it unchanged in the name of a file on the host. On Windows a colon is not allowed in a file name, so `audio_capture` and `screen_record_stop` with `pullToHost` and no `localPath` do not produce the file they should. This is the last item of issue #113 about platform differences. It was found by reading the code, and CI on Windows then showed it: a recording from a Wi-Fi device is reported as saved, but the file is empty and has a shortened name. With an IPv6 serial, which has several colons, no file is written.
 
 Nothing would have caught it: CI runs the unit tests on Linux only, although some of them already have branches for Windows.
 

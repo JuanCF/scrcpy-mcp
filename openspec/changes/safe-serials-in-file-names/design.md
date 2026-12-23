@@ -5,7 +5,9 @@
 See proposal.md for the motivation. The relevant state:
 
 - Only two places build a host file name from a serial: `createClipSink()` in `src/utils/audio.ts` (a temporary file, deleted once read) and the default target of `screen_record_stop` in `src/tools/vision.ts`. `defaultRecordingPath()` for audio has no serial in it.
-- On NTFS, a name with one colon does not have to fail. `name:rest` opens an alternate data stream called `rest` on the file `name`; the Node.js documentation of `fs` says so too. By that, a recording from `192.168.1.5:5555` would be written to a hidden stream of an empty file `recording-192.168.1.5` and reported as a success. An IPv6 serial has several colons, which is not a valid name at all. None of this has been observed yet: task 1.4 does.
+- What Windows does with these names, seen in the first CI run of pull request #133, without the fix:
+  - One colon (`192.168.1.5:5555`): nothing fails. NTFS takes `name:rest` as an alternate data stream called `rest` on the file `name`. `screen_record_stop` reported success and left `recording-192.168.1.5` with 0 bytes. ffmpeg also finished without an error, and the folder held only `scrcpy-mcp-audio-clip-192.168.1.5`. The test stops there, so whether `collect()` returns the clip and leaves that file behind was not seen.
+  - Several colons (`[fe80::1]:5555`): not a valid name. Writing the recording failed with `ENOENT`, which the tool reported, and ffmpeg exited with an error and wrote no file.
 - The rules of `main` require checks named `lint-and-build`, `test` and the two `integration-test` ones. A matrix on the `test` job would report `test (ubuntu-latest)` and `test (windows-latest)`, and `test` would never arrive, which blocks every pull request.
 - The unit tests have never run on Windows in CI. About 33 of the 671 are skipped there, because they use a shell script as a fake adb or ffplay, or Unix permissions. They include the 15 of `screen_record_start` in `tests/process.test.ts`.
 - Tests that need ffmpeg pass without checking anything when it is missing. The runner images do not include it; on Linux it comes from the optional package `ffmpeg-static`.
