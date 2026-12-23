@@ -17,6 +17,10 @@ npm test        # unit tests
 `npm run lint:fix` applies the fixes eslint can make on its own. During
 development, `npx vitest` (without `run`) keeps the unit tests in watch mode.
 
+CI runs the unit tests on Linux and on Windows, and a pull request needs both to
+pass. A test that cannot run on Windows, such as one that uses a shell script as
+a fake `adb`, is skipped there with `it.skipIf(process.platform === "win32")`.
+
 ### Integration tests
 
 ```bash

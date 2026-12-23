@@ -737,6 +737,44 @@ describe("createClipSink", () => {
     expect(fs.existsSync(sink.outputPath)).toBe(false)
   })
 
+  // Skipped, not passed, without ffmpeg; in CI it has to be there.
+  describe.skipIf(!hasFfmpeg && !process.env.CI)("temp file name", () => {
+    let tmpDir: string
+
+    beforeEach(() => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "scrcpy-mcp-clip-name-"))
+      for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tmpDir)
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    })
+
+    // The folder is listed, rather than the clip read: on NTFS a name with a
+    // colon writes to a hidden stream of another file, and reading it back works.
+    it.each([
+      ["Wi-Fi", "192.168.1.5:5555", "192.168.1.5_5555"],
+      ["IPv6", "[fe80::1]:5555", "_fe80__1__5555"],
+    ])("is a plain file for the serial of a %s device", async (_kind, serial, inName) => {
+      const sink = createClipSink(serial, "wav")
+      await sink.ready
+      sink.write(Buffer.alloc(Math.round(AUDIO_SAMPLE_RATE * 2 * 2 * 0.1)))
+      sink.end()
+      await sink.closed
+
+      const files = fs.readdirSync(tmpDir)
+      const said = `ffmpeg: ${sink.failure ?? "no failure"}; files: ${JSON.stringify(files)}`
+      expect(files, said).toHaveLength(1)
+      expect(files[0].replace(/-\d{4}-\d\d-\d\dT[\d-]+Z/, ""), said)
+        .toBe(`scrcpy-mcp-audio-clip-${inName}.wav`)
+      expect(fs.statSync(path.join(tmpDir, files[0])).size).toBeGreaterThan(0)
+
+      expect((await sink.collect()).length).toBeGreaterThan(0)
+      expect(fs.readdirSync(tmpDir)).toEqual([])
+    })
+  })
+
   it("discardAllClips() ends a capture in progress and deletes its temp file", async () => {
     if (!hasFfmpeg) return
 
