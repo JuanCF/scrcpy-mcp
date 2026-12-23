@@ -39,6 +39,8 @@ jobs:
       # A failure on one system says nothing about the other.
       fail-fast: false
       matrix:
+        # The rules of main require one check per system, by name: update them
+        # when this list changes.
         os: [ubuntu-latest, windows-latest]
 
     steps:
@@ -60,23 +62,11 @@ jobs:
       - name: Test
         run: npm test
 
-  # The rules of main require a check with this name, which a matrix job cannot
-  # report. always() because GitHub counts a skipped required check as passed,
-  # so without it a failed unit-test would let the pull request merge.
-  test:
-    runs-on: ubuntu-latest
-    needs: unit-test
-    if: always()
-
-    steps:
-      - name: Require unit-test to have passed on every system
-        run: test "${{ needs.unit-test.result }}" = "success"
-
   integration-test:
     name: integration-test (scrcpy ${{ matrix.scrcpy-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [lint-and-build, test]
+    needs: [lint-and-build, unit-test]
     strategy:
       # The two versions exercise different wire formats, so a failure in one
       # says nothing about the other -- cancelling the sibling would just hide

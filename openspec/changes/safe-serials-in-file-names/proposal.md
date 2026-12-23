@@ -35,7 +35,7 @@ The existing requirements of both do not change.
 
 - Code: `src/utils/audio.ts`, `src/tools/vision.ts` and a small new module in `src/utils/`.
 - API: no change to inputs or outputs. The default `localPath` that `screen_record_stop` reports is different for Wi-Fi devices.
-- CI: `.github/workflows/ci.yml`. The check named `test`, which the rules of `main` require, keeps its name.
+- CI: `.github/workflows/ci.yml`. The rules of `main` require `unit-test (ubuntu-latest)` and `unit-test (windows-latest)` instead of `test`.
 - Tests: `tests/audio.test.ts`, a test of the default recording name, and any existing test that turns out not to work on Windows.
 - Docs: `AGENTS.md`, `docs/CONTRIBUTING.md`.
 - Dependencies: none.

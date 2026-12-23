@@ -8,7 +8,7 @@ See proposal.md for the motivation. The relevant state:
 - What Windows does with these names, seen in the first CI run of pull request #133, without the fix:
   - One colon (`192.168.1.5:5555`): nothing fails. NTFS takes `name:rest` as an alternate data stream called `rest` on the file `name`. `screen_record_stop` reported success and left `recording-192.168.1.5` with 0 bytes. ffmpeg also finished without an error, and the folder held only `scrcpy-mcp-audio-clip-192.168.1.5`. The test stops there, so whether `collect()` returns the clip and leaves that file behind was not seen.
   - Several colons (`[fe80::1]:5555`): not a valid name. Writing the recording failed with `ENOENT`, which the tool reported, and ffmpeg exited with an error and wrote no file.
-- The rules of `main` require checks named `lint-and-build`, `test` and the two `integration-test` ones. A matrix on the `test` job would report `test (ubuntu-latest)` and `test (windows-latest)`, and `test` would never arrive, which blocks every pull request.
+- Before this change, the rules of `main` required checks named `lint-and-build`, `test` and the two `integration-test` ones. A matrix on the `test` job would report `test (ubuntu-latest)` and `test (windows-latest)`, and `test` would never arrive, which would block every pull request until the rules change.
 - The unit tests have never run on Windows in CI. About 33 of the 671 are skipped there, because they use a shell script as a fake adb or ffplay, or Unix permissions. They include the 15 of `screen_record_start` in `tests/process.test.ts`.
 - Tests that need ffmpeg pass without checking anything when it is missing. The runner images do not include it; on Linux it comes from the optional package `ffmpeg-static`.
 
@@ -16,7 +16,7 @@ See proposal.md for the motivation. The relevant state:
 
 **Goals:**
 - Tests that fail on Windows without the fix, not only on Linux.
-- No change to the settings of the repository.
+- A failure on either system blocks the merge.
 
 **Non-Goals:**
 - Making the tests that are skipped on Windows run there.
@@ -41,10 +41,10 @@ Because of alternate data streams, writing to the bad path and then reading it c
 
 The clip test fails, instead of passing without a check, when `CI` is set and ffmpeg is missing.
 
-### A matrix job, and a `test` job that sums it up
-The matrix job is `unit-test`, on `ubuntu-latest` and `windows-latest`, with `fail-fast: false`. The job `test` needs it and succeeds only if its result is `success`. It runs with `if: always()`: GitHub counts a skipped required check as passed, so without that a failure of the matrix would let the pull request merge. `integration-test` still needs `test`.
+### A matrix job, required once per system
+The matrix job is `unit-test`, on `ubuntu-latest` and `windows-latest`, with `fail-fast: false`. The rules of `main` require `unit-test (ubuntu-latest)` and `unit-test (windows-latest)` instead of `test`, and `integration-test` needs `unit-test`. The rules have to be updated when the matrix changes; a comment in the workflow says so.
 
-- *Change the required checks to the two matrix names*: it works, but has to be done by hand at the moment of the merge, blocks other pull requests until they have the new workflow, and is needed again when the matrix changes.
+- *A job `test` that sums up the matrix*: this was done first, so that the rules did not need a change. A check called `test` that runs no tests was confusing, so the owner of the repository changed the rules and the job was removed.
 - *A separate Windows job that is not required*: a failure there would be easy to miss.
 
 ### Windows failures that have nothing to do with serials

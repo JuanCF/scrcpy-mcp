@@ -21,6 +21,11 @@
 - [x] 3.2 On the Galaxy A04e connected over Wi-Fi to the Linux host, make a recording with `pullToHost` and no `localPath`, and capture a clip. Verify that the recording has the new name and plays, that the clip is returned, and that no file of it is left in the temporary folder
 - [x] 3.3 With the user's approval, push the fix; verify that `unit-test` passes on Linux and Windows, that `test` passes, and that the log of the Windows job shows that the clip tests ran
 
+## 4. Require the two unit test checks by name
+
+- [x] 4.1 The owner of the repository replaces `test` with `unit-test (ubuntu-latest)` and `unit-test (windows-latest)` in the rules of `main`; verify with the GitHub API
+- [ ] 4.2 Remove the `test` job of 1.2, let `integration-test` need `unit-test`, and correct design.md and proposal.md. Verify that CI reports every check that the rules require, and that all pass
+
 ## Workflow follow-up
 
 - Mark the pull request as ready, saying what was tested on Windows and what was not.
