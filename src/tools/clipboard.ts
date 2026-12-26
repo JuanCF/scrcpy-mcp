@@ -7,6 +7,7 @@ import {
   clipboardMayBeTruncated,
   setClipboardViaScrcpy,
 } from "../utils/scrcpy.js"
+import { SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES } from "../utils/constants.js"
 
 /**
  * Extract the payload bytes of a `service call` parcel dump.
@@ -348,6 +349,16 @@ export function registerClipboardTools(server: McpServer): void {
         const s = await resolveSerial(serial)
 
         if (hasActiveSession(s)) {
+          // As in input_text: nothing is sent, and ADB is not tried instead.
+          const bytes = Buffer.byteLength(text, "utf8")
+          if (bytes > SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES) {
+            const message = `Text too long: ${bytes} bytes (max ${SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES}). ` +
+              "The clipboard was not changed."
+            return {
+              content: [{ type: "text", text: JSON.stringify({ error: true, message }) }],
+              isError: true as const,
+            }
+          }
           try {
             await setClipboardViaScrcpy(s, text, paste)
             const structured = {
