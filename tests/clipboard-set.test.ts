@@ -22,6 +22,7 @@ vi.mock("../src/utils/scrcpy.js", async (importOriginal) => ({
   ...scrcpy,
 }))
 
+const { SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES } = await import("../src/utils/constants.js")
 const { registerClipboardTools } = await import("../src/tools/clipboard.js")
 
 type Result = {
@@ -193,5 +194,29 @@ describe("clipboard_set ADB fallback", () => {
     expect(resultText(result)).toContain("start_session")
     expect(resultText(result)).not.toContain(base64Text)
     expect(logs.join("\n")).not.toContain(base64Text)
+  })
+})
+
+describe("clipboard_set with a session", () => {
+  beforeEach(() => {
+    scrcpy.hasActiveSession.mockReturnValue(true)
+  })
+
+  it("sends as much as one clipboard message takes", async () => {
+    const result = await clipboardSet({ text: "a".repeat(SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES) })
+
+    expect(result.structuredContent).toMatchObject({ success: true, source: "scrcpy" })
+    expect(scrcpy.setClipboardViaScrcpy).toHaveBeenCalledOnce()
+  })
+
+  // Counted in UTF-8 bytes: "ñ" takes two.
+  it("refuses longer text without sending it over scrcpy or ADB", async () => {
+    const result = await clipboardSet({ text: "ñ".repeat(SCRCPY_SET_CLIPBOARD_TEXT_MAX_BYTES / 2 + 1) })
+
+    expect(result.isError).toBe(true)
+    expect(resultText(result)).toContain("262132 bytes (max 262130)")
+    expect(scrcpy.setClipboardViaScrcpy).not.toHaveBeenCalled()
+    expect(adb.execAdb).not.toHaveBeenCalled()
+    expect(adb.execAdbShell).not.toHaveBeenCalled()
   })
 })
