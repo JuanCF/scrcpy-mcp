@@ -103,6 +103,9 @@ describe("input_text with a session", () => {
   })
 
   it.each([
+    { name: "inverted punctuation", text: "¿Qué tal?", bytes: 11 },
+    { name: "emoji", text: "hi 👋", bytes: 7 },
+    { name: "Hangul", text: "한글", bytes: 6 },
     { name: "101 bytes", text: "ñ".repeat(50) + "a", bytes: 101 },
     { name: "102 bytes in 51 characters", text: "ñ".repeat(51), bytes: 102 },
     { name: "3,000 accented bytes", text: "áéíóú".repeat(300), bytes: 3000 },
@@ -180,6 +183,17 @@ describe("input_text when the text cannot be pasted", () => {
     expect(adb.execAdbShell).toHaveBeenCalledTimes(1)
     expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, inputTextCommand(text))
   }
+
+  it("warns about characters that may be skipped on Android 6", async () => {
+    const { writes } = storeSession()
+    adb.getDeviceProperty.mockResolvedValue("23")
+    const text = "¡Hola! 👋"
+
+    const result = await inputText(text)
+
+    expect(writes).toEqual([serializeInjectText(text)])
+    expect(result.structuredContent?.message).toContain("may be missing: ¡👋")
+  })
 
   it("types 200 accented bytes through the session on Android 6", async () => {
     const { writes } = storeSession()
