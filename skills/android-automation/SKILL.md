@@ -55,19 +55,13 @@ An error from `ui_dump` or `ui_find_element` means the screen could not be read,
 
 ## Typing text
 
-Tap the field first so it has focus, then `input_text`. With a session, `input_text` types up to 100 bytes of text (an accented letter counts as two), accented letters included, though `¿` and `¡` may be left out. Longer text is pasted whole, which **replaces the device clipboard** (Android 6 and older cannot paste: up to 300 bytes are typed, and longer text goes through ADB). Without a session it falls back to `adb shell input text`, which **fails on non-ASCII characters** (`ñ`, `é`, `¿`...) and mangles apostrophes, so start a session before typing anything but plain ASCII.
-
-Paste a short text that has `¿`, `¡` or emoji instead of typing it; this also needs the session:
-
-```
-clipboard_set({ text: "¿Qué tal, mamá? 👋", paste: true })
-```
+Tap the field first so it has focus, then `input_text`. With a session, `input_text` types up to 100 UTF-8 bytes of ASCII and supported accented letters such as `ñ` and `é`. On Android 7 and later it pastes longer text or text containing other characters such as `¿`, `¡`, Hangul or emoji. This **replaces the device clipboard**. Android 6 and older cannot paste: up to 300 bytes are typed and some characters may be skipped. Longer text goes through ADB. Without a session, `adb shell input text` can drop non-ASCII characters and mangle apostrophes.
 
 A paste goes in at the cursor and keeps what is in the field. If part of the text is already there, delete that part first (`DELETE` once per character), and leave any text that was there before.
 
-Read the field back (`ui_find_element` on its `resourceId`, or a `screenshot`) to confirm what was entered: the tools report that the text was sent, not that it arrived, and some apps block pasting. In such an app, send the text in calls of up to 100 bytes and check that each piece has arrived before sending the next: a call returns before the app has handled the keys, so quick calls pile up and characters are lost.
+Read the field back (`ui_find_element` on its `resourceId`, or a `screenshot`) to confirm what was entered: the tools report that the text was sent, not that it arrived, and some apps block pasting. In such an app, send only typeable characters in calls of up to 100 bytes and check that each piece has arrived before sending the next: a call returns before the app has handled the keys, so quick calls pile up and characters are lost.
 
-Do not send `clipboard_set`, `clipboard_get` or long `input_text` calls in parallel: they share one clipboard, so a paste could enter the wrong text.
+Do not send `clipboard_set`, `clipboard_get` or `input_text` calls that paste in parallel: they share one clipboard, so a paste could enter the wrong text.
 
 To send or submit, `key_event({ keycode: "ENTER" })` is more reliable than tapping a small send button.
 
