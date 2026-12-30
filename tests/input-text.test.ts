@@ -85,6 +85,17 @@ afterEach(async () => {
 })
 
 describe("input_text with a session", () => {
+  it("types ç, Ç and ß without checking paste support", async () => {
+    const { writes } = storeSession()
+    const text = "çÇß"
+
+    const result = await inputText(text)
+
+    expect(writes).toEqual([serializeInjectText(text)])
+    expect(result.structuredContent?.message).toBe(`Typed: "${text}"`)
+    expect(adb.getDeviceProperty).not.toHaveBeenCalled()
+  })
+
   it("types 100 bytes as one message and leaves the clipboard alone", async () => {
     const { writes } = storeSession()
     const text = "ñ".repeat(50)
@@ -183,6 +194,17 @@ describe("input_text when the text cannot be pasted", () => {
     expect(adb.execAdbShell).toHaveBeenCalledTimes(1)
     expect(adb.execAdbShell).toHaveBeenCalledWith(SERIAL, inputTextCommand(text))
   }
+
+  it.each(["", "24invalid", null])("keeps the clipboard intact for short text with SDK %j", async (sdk) => {
+    const { writes } = storeSession()
+    if (sdk === null) adb.getDeviceProperty.mockRejectedValue(new Error("timed out"))
+    else adb.getDeviceProperty.mockResolvedValue(sdk)
+
+    const result = await inputText("hi 👋")
+
+    expect(writes).toEqual([serializeInjectText("hi 👋")])
+    expect(result.structuredContent?.message).toContain("may be missing: 👋")
+  })
 
   it("warns about characters that may be skipped on Android 6", async () => {
     const { writes } = storeSession()

@@ -269,25 +269,25 @@ async function scrollViaScrcpy(
 const PASTE_MIN_SDK = 24
 const SDK_READ_TIMEOUT_MS = 2000
 
-async function canPaste(serial: string): Promise<boolean> {
+async function canPaste(serial: string, long: boolean): Promise<boolean> {
   try {
     const sdk = await getDeviceProperty(serial, "ro.build.version.sdk", SDK_READ_TIMEOUT_MS)
-    const sdkLevel = parseInt(sdk, 10)
-    return isNaN(sdkLevel) || sdkLevel >= PASTE_MIN_SDK
+    if (!/^\d+$/.test(sdk.trim())) return long
+    return Number(sdk) >= PASTE_MIN_SDK
   } catch {
-    // Nearly every device can paste, and ADB, the fallback, cannot type accents.
-    return true
+    // Only long text keeps the existing paste fallback when the SDK is unknown.
+    return long
   }
 }
 
-// scrcpy v3.3.4 KeyComposition.java decomposes these letters into key presses.
+// Letters typed directly or via scrcpy v3.3.4 KeyComposition.java.
 // Other non-ASCII characters can be silently dropped by the device key map.
-const SCRCPY_ACCENTS = "ÀÈÌÒÙàèìòùǸǹẀẁỲỳÁÉÍÓÚÝáéíóúýĆćĹĺŃńŔŕŚśŹźǴǵḈḉḰḱḾḿṔṕẂẃÂÊÎÔÛâêîôûĈĉĜĝĤĥĴĵŜŝŴŵŶŷẐẑÃÑÕãñõĨĩŨũẼẽỸỹÄËÏÖÜäëïöüÿŸḦḧẄẅẌẍẗ"
+const SCRCPY_TYPEABLE = "ÀÈÌÒÙàèìòùǸǹẀẁỲỳÁÉÍÓÚÝáéíóúýĆćĹĺŃńŔŕŚśŹźǴǵḈḉḰḱḾḿṔṕẂẃÂÊÎÔÛâêîôûĈĉĜĝĤĥĴĵŜŝŴŵŶŷẐẑÃÑÕãñõĨĩŨũẼẽỸỹÄËÏÖÜäëïöüÿŸḦḧẄẅẌẍẗçÇß"
 
 async function inputTextViaScrcpy(serial: string, text: string): Promise<string> {
   const long = Buffer.byteLength(text, "utf8") > TEXT_PASTE_THRESHOLD
-  const unmapped = (char: string) => char.charCodeAt(0) > 127 && !SCRCPY_ACCENTS.includes(char)
-  if ((long || Array.from(text).some(unmapped)) && await canPaste(serial)) {
+  const unmapped = (char: string) => char.charCodeAt(0) > 127 && !SCRCPY_TYPEABLE.includes(char)
+  if ((long || Array.from(text).some(unmapped)) && await canPaste(serial, long)) {
     await setClipboardViaScrcpy(serial, text, true)
     return `Pasted (this replaced the device clipboard): "${text}"`
   }
